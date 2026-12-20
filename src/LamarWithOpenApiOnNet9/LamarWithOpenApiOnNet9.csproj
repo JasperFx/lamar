@@ -18,7 +18,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.3" />
-		<PackageReference Include="Shouldly" Version="4.0.3" />
+		<PackageReference Include="Shouldly" Version="4.3.0" />
 	</ItemGroup>
 
 </Project>
