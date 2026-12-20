@@ -112,7 +112,7 @@ public abstract class GeneratedInstance : Instance
                         return service;
                     }
 
-                    lock (locker)
+                    lock (s.ScopedLockFor(locker))
                     {
                         if (s.Services.TryFind(Hash, out service))
                         {
@@ -121,7 +121,7 @@ public abstract class GeneratedInstance : Instance
 
                         service = resolver(s);
 
-                        s.Services = s.Services.AddOrUpdate(Hash, service);
+                        s.StoreService(Hash, service);
 
                         return service;
                     }
@@ -147,7 +147,7 @@ public abstract class GeneratedInstance : Instance
                         }
 
                         service = resolver(root);
-                        root.Services = root.Services.AddOrUpdate(Hash, service);
+                        root.StoreService(Hash, service);
 
                         return service;
                     }

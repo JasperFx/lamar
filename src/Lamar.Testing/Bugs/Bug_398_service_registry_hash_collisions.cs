@@ -3,6 +3,9 @@ using Shouldly;
 using System;
 using Xunit;
 
+// MitigateInstanceHashCollisions() is obsolete in Lamar 17 (#433), but it still works
+#pragma warning disable CS0618
+
 namespace Lamar.Testing.Bugs;
 
 public class Bug_398_service_registry_hash_collisions

@@ -20,6 +20,9 @@ of `IWidget` **in the exact order that the registrations were made to Lamar**.
 
 Note, if there are not any registrations for whatever `T` is, you'll get an empty enumeration.
 
+`IEnumerable<T>` and `T[]` are built as an array, and `IList<T>`, `List<T>` and `ICollection<T>` as a
+`List<T>`. Before Lamar 17, `IEnumerable<T>` was also built as a `List<T>`.
+
 Here's an acceptance test from the Lamar codebase that demonstrates this:
 
 <!-- snippet: sample_EnumerableFamilyPolicy_in_action -->

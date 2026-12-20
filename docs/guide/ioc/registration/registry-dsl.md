@@ -210,6 +210,41 @@ public void A_concrete_type_is_available_by_name_when_it_is_added_by_the_shortha
 <sup><a href='https://github.com/JasperFx/lamar/blob/master/src/StructureMap.Testing/Configuration/DSL/AddTypesTester.cs#L29-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_named-instances-shorthand' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Registering the same name more than once
+
+From Lamar 17 on, when the same name is registered more than once for a service type, the last
+registration wins a lookup by that name, just as the last unnamed registration is the default. That
+makes it possible to override a named instance, for example from `OverrideServices()` in an
+integration test, or when two `ServiceRegistry` classes register the same name. The earlier registrations
+are not removed: they are renamed (`A1`, `A2` and so on) and are still part of `IEnumerable<T>` and
+`GetAllInstances<T>()`.
+
+<!-- snippet: sample_reregistering_a_named_instance -->
+<a id='snippet-sample_reregistering_a_named_instance'></a>
+```cs
+[Fact]
+public void the_last_registration_of_a_name_wins()
+{
+    var container = new Container(x =>
+    {
+        x.For<IWidget>().Use<RedWidget>().Named("A");
+        x.For<IWidget>().Use<BlueWidget>().Named("A");
+    });
+
+    // A lookup by name finds the last registration with that name
+    container.GetInstance<IWidget>("A").ShouldBeOfType<BlueWidget>();
+
+    // The earlier registration is still there, under a new name, just as
+    // an overridden default is still part of IEnumerable<T>
+    container.GetAllInstances<IWidget>().Select(x => x.GetType())
+        .ShouldBe(new[] { typeof(RedWidget), typeof(BlueWidget) });
+}
+```
+<sup><a href='https://github.com/JasperFx/lamar/blob/master/src/Lamar.Testing/Bugs/Bug_224_and_343_reregistering_a_name_overrides_it.cs#L9-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_reregistering_a_named_instance' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Lamar 16 renamed every one of the duplicates, so a lookup by the name itself failed.
+
 ## Inverse Registrations with Use().For()
 
 In some scenarios, a type may implement multiple interfaces.
@@ -239,6 +274,9 @@ public void when_singleton_both_interfaces_give_same_instance()
 <!-- endSnippet -->
 
 The same thing works for scoped registrations; using `.Scoped()` in place of `.Singleton()` in the above sample would result in the same instance being returned when resolving any one of the registered interfaces for the duration of the scope.
+
+`For<T>()` with the implementation type itself is allowed, so `Use<Implementation>().Singleton().For<Implementation>().For<IServiceA>()`
+registers the concrete type and the interface against the same singleton.
 
 A transient registration can also be made using `.Transient()`, in which case the behaviour is exactly the same as with the more usual `For().Use()` syntax; it's just a convenient shorthand in the case of a type that implements many interfaces.
 
