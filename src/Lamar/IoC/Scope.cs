@@ -405,24 +405,27 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
         return service;
     }
 
+    // QuickBuildAll() and GetAllInstances() resolve the same registrations as an unkeyed IEnumerable<T>:
+    // the unkeyed ones in registration order, a null from a factory included. Keyed registrations are
+    // asked for by key, with GetKeyedServices<T>(key), or all of them with
+    // GetKeyedServices<T>(KeyedService.AnyKey)
+
     public IReadOnlyList<T> QuickBuildAll<T>()
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(typeof(T)).Where(x => !x.IsAnyKeyRegistration).Select(x => x.QuickResolve(this))
-            .OfType<T>().ToList();
+        return ServiceGraph.FindAllUnkeyed(typeof(T)).Select(x => (T)x.QuickResolve(this)).ToList();
     }
 
     public IReadOnlyList<T> GetAllInstances<T>()
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(typeof(T)).Where(x => !x.IsAnyKeyRegistration).Select(x => x.Resolve(this))
-            .OfType<T>().ToList();
+        return ServiceGraph.FindAllUnkeyed(typeof(T)).Select(x => (T)x.Resolve(this)).ToList();
     }
 
     public IEnumerable GetAllInstances(Type serviceType)
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(serviceType).Where(x => !x.IsAnyKeyRegistration).Select(x => x.Resolve(this))
+        return ServiceGraph.FindAllUnkeyed(serviceType).Select(x => x.Resolve(this))
             .ToArray();
     }
 

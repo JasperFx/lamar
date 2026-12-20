@@ -5,6 +5,11 @@ Lamar 17 is not released yet. This page grows as the Lamar 17 work lands, so exp
 before 17.0.0 ships.
 :::
 
+Lamar 17 follows the Microsoft.Extensions.DependencyInjection specification wherever Lamar's old
+behaviour differed from it. Lamar passes Microsoft's official specification suites, and where the
+specification implies a rule without testing it, such as `GetAllInstances()` returning the same services as
+`IEnumerable<T>`, Lamar 17 follows the rule too. Most of this page lists what that changed.
+
 ## Supported frameworks
 
 Lamar 17 targets **.NET 10 and .NET 11 only**. Support for `net8.0` and `net9.0` is gone. If your
@@ -86,8 +91,8 @@ threw a `NullReferenceException` in Lamar 16.
   ([#432](https://github.com/JasperFx/lamar/issues/432)). It threw in Lamar 16.
 * `GetKeyedService<T>(KeyedService.AnyKey)` throws an `InvalidOperationException`. `AnyKey` only asks
   for a list.
-* `GetAllInstances<T>()` leaves `AnyKey` registrations out. It still includes the other keyed
-  registrations, unlike `IEnumerable<T>`.
+* `GetAllInstances<T>()` leaves `AnyKey` registrations out, along with every other keyed registration.
+  See [`GetAllInstances()` matches `IEnumerable<T>`](#getallinstances-matches-ienumerable-t).
 
 ### Keyed `IEnumerable<T>`
 
@@ -98,6 +103,28 @@ every registration of `T` with that key in registration order. Lamar 16 threw
 The unkeyed `IEnumerable<T>` (and `T[]`, `IList<T>` and the other collection types) only contains
 unkeyed registrations. That was already true in Lamar 16 and it is what Microsoft DI does; use
 `GetKeyedServices<T>(KeyedService.AnyKey)` to get the keyed ones.
+
+### `GetAllInstances()` matches `IEnumerable<T>`
+
+`GetAllInstances<T>()`, `GetAllInstances(Type)` and `QuickBuildAll<T>()` now return exactly the services
+an unkeyed `IEnumerable<T>` resolves: the **unkeyed** registrations of `T` in registration order. Lamar 16
+also returned every keyed registration except `AnyKey` ones.
+
+```cs
+services.AddSingleton<IGreeter, Hello>();
+services.AddKeyedSingleton<IGreeter, Hola>("spanish");
+services.For<IGreeter>().Add<Hallo>().Named("german");
+
+container.GetAllInstances<IGreeter>();                         // Hello, Hallo. Lamar 16 gave you Hello, Hola, Hallo
+container.GetKeyedServices<IGreeter>(KeyedService.AnyKey);     // Hola
+```
+
+* A Lamar named instance (`Named("german")`) is not keyed, so it is still included.
+* A registration with a `null` key is unkeyed, so it is included.
+* Use `GetKeyedServices<T>(key)` for the registrations with one key, or
+  `GetKeyedServices<T>(KeyedService.AnyKey)` for every keyed registration.
+* A factory that returns `null` now gives a `null` element, as it does in `IEnumerable<T>`. Lamar 16
+  dropped it.
 
 ### `[FromKeyedServices]`
 
@@ -137,6 +164,15 @@ unkeyed registrations. That was already true in Lamar 16 and it is what Microsof
   key.
 * `IsKeyedService(typeof(IEnumerable<T>), key)` is always true, because a keyed `IEnumerable<T>` can
   always be built, even if it is empty. Lamar 16 returned false when `T` was not registered.
+* The answers come from the registrations and no longer depend on what was resolved before. In Lamar 16,
+  resolving an unregistered concrete type made `IsService()` true for it, and asking `IsService()` about
+  it first made Lamar stop building it, so a constructor that took it could no longer be used. Now
+  `IsService()` is false for an unregistered concrete type, as in Microsoft DI, and Lamar still builds
+  one when you ask for it.
+* An array, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` is a
+  service only when `T` is. Lamar 16 said every array was a service, so ASP.NET Core took an `int[]` or `Customer[]`
+  parameter of a minimal API or `[ApiController]` action from the container, as an empty array, instead
+  of reading it from the request body. `IEnumerable<T>` is always a service, as in Microsoft DI.
 
 ### Disposal order
 
