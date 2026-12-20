@@ -20,6 +20,11 @@ public partial class ServiceRegistry
     /// <param name="retryLimit"></param>
     /// <param name="instanceRenamePolicy"></param>
     /// <exception cref="LamarInstanceHashCollisionException"></exception>
+    /// <remarks>
+    /// Not needed from Lamar 17 on: every service type and name gets its own id, so two instances can no
+    /// longer share a hash unless <see cref="Instance.Hash"/> is set by hand
+    /// </remarks>
+    [Obsolete("Lamar 17 gives every service type and instance name a unique id, so instance hashes no longer collide. This method can be removed")]
     public void MitigateInstanceHashCollisions(int retryLimit = 3, Func<string, string> instanceRenamePolicy = null)
     {
         bool shouldMitigateCollisions = true;

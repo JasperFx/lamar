@@ -162,6 +162,74 @@ Lamar no longer builds an unregistered struct on the fly. `GetService(typeof(Som
 null, which lets `ActivatorUtilities` use the parameter's default value. A registered struct still
 resolves.
 
+## Named instances
+
+### Registering a name again overrides it
+
+When the same name is registered more than once for a service type, the last registration now wins
+a lookup by that name ([#224](https://github.com/JasperFx/lamar/issues/224),
+[#343](https://github.com/JasperFx/lamar/issues/343)):
+
+```cs
+services.For<IWidget>().Use<RedWidget>().Named("A");
+services.For<IWidget>().Use<BlueWidget>().Named("A");
+
+container.GetInstance<IWidget>("A");   // BlueWidget. Lamar 16 threw, because it renamed both to A1 and A2
+```
+
+* The earlier registrations are renamed (`A1`, `A2`, ...) and stay in `IEnumerable<T>` and
+  `GetAllInstances<T>()`, the same way an overridden default does.
+* A constructor argument that refers to the name with `IsNamedInstance("A")` gets the last
+  registration, so a named instance can be overridden in `OverrideServices()`.
+* A new name is never one that is already taken: if `A1` is already registered, the earlier `A`
+  becomes `A2`.
+* This applies to names given with `Named()`, including on a decorated instance. Registrations that
+  Lamar named itself, after the implementation type, are all renamed as before (`redWidget1`,
+  `redWidget2`), and keyed registrations are looked up by their key, not their name.
+
+### `Use<T>().For<T>()`
+
+Forwarding an implementation type to itself in the inverse registration syntax,
+`Use<D>().Singleton().For<D>()`, no longer recurses until the stack overflows
+([#409](https://github.com/JasperFx/lamar/issues/409)). `For<D>()` adds nothing, because `Use<D>()`
+already registers `D`.
+
+## Instance ids replace hash codes
+
+Lamar caches singletons and scoped services in each scope under the `Hash` of their `Instance`.
+Lamar 16 computed that from `Type.GetHashCode()` and `string.GetHashCode()`, which .NET randomizes per
+process, so two different services could get the same 32-bit hash. When that happened the second
+one resolved was given the first one's object, and `MitigateInstanceHashCollisions()` could not
+catch it for closed generic types that Lamar creates at runtime
+([#433](https://github.com/JasperFx/lamar/issues/433)).
+
+Lamar 17 gives every service type and name its own sequential id instead, so two different services
+never share a cache slot.
+
+* `Instance.Hash`, `Instance.GetHashCode()` and `Instance.HashCode(type, name)` return these ids.
+  They are stable for the life of the process, not across processes.
+* `ServiceRegistry.MitigateInstanceHashCollisions()` is marked `[Obsolete]`. It still works, but there
+  is nothing left for it to do. Delete the call.
+* Variable names in generated code that carried a hash now carry the id, for example `widget12`
+  instead of `widget1748291374`. This is cosmetic.
+
+## `IEnumerable<T>` is an array
+
+An `IEnumerable<T>` dependency, or `GetService(typeof(IEnumerable<T>))`, is now built as a `T[]`, as
+Microsoft DI does. Lamar 16 built a `List<T>`. An array is one allocation instead of two. If your code
+casts an injected `IEnumerable<T>` to `List<T>`, ask for `IList<T>` or `List<T>` instead, which are
+still built as lists. Generated code shows the change too: `var widgetArray = new IWidget[]{...}`
+where Lamar 16 wrote `var widgetList = new List<IWidget>{...}`.
+
+## Thread safety
+
+* Two different singletons or scoped services built at the same moment on two threads could make Lamar
+  lose one of them from the scope's cache, so that service was built a second time in the same scope
+  ([#258](https://github.com/JasperFx/lamar/issues/258)). Lamar 17 cannot lose a cached service.
+* A nested container (an ASP.NET Core request scope) now builds its scoped services under its own
+  lock. In Lamar 16 every scope shared one lock per scoped service, so concurrent requests waited on
+  each other. The root container still locks per service, as it does for singletons.
+
 ## ASP.NET Core note
 
 This is not a Lamar change, but ASP.NET Core 11 removed `IMvcBuilder.SetCompatibilityVersion()`.

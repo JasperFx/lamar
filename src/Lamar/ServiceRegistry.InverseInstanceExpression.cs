@@ -108,10 +108,17 @@ public partial class ServiceRegistry
             if (!typeof(TService).IsAssignableFrom(typeof(TImpl)))
             {
                 throw new ArgumentException(
-                    $"There is no conversion from {typeof(TImpl).Name} to {typeof(TImpl).Name}");
+                    $"There is no conversion from {typeof(TImpl).Name} to {typeof(TService).Name}");
             }
 
             AddRootRegistration();
+
+            // The root registration already registers TImpl itself. Forwarding TImpl to TImpl would add a
+            // registration that resolves TImpl by resolving itself, forever (#409)
+            if (typeof(TService) == typeof(TImpl))
+            {
+                return this;
+            }
 
             var instanceExpression = _parent.For<TService>();
             Instance instance;

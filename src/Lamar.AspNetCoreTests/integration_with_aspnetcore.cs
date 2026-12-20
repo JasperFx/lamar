@@ -6,7 +6,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using App.Metrics.AspNetCore;
-using IdentityServer4.Models;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Lamar.IoC.Instances;
@@ -514,27 +513,19 @@ namespace Lamar.Testing.AspNetCoreIntegration
         {
             services.AddMvc();
             services.AddLogging();
-            services.AddIdentityServer()
-                .AddDeveloperSigningCredential()
-                .AddInMemoryApiResources(Config.GetApiResources())
-                .AddInMemoryClients(Config.GetClients());
             services.For<IMessageMaker>().Use(new MessageMaker("Hey there."));
 
             services.AddHealthChecks();
 
-            services.AddHealthChecksUI();
-
             services.AddAuthentication()
-                .AddIdentityServerAuthentication(options =>
-                {
-                    options.Authority = "auth";
-                    options.RequireHttpsMetadata = true;
-                });
+                .AddCookie();
+            services.AddAuthorization();
         }
 
         public void Configure(IApplicationBuilder app)
         {
-            app.UseIdentityServer();
+            app.UseAuthentication();
+            app.UseAuthorization();
 
             app.UseHealthChecks("/hc",
                 new HealthCheckOptions
@@ -575,68 +566,25 @@ namespace Lamar.Testing.AspNetCoreIntegration
         {
             services.AddMvc();
             services.AddLogging();
-            services.AddIdentityServer()
-                .AddDeveloperSigningCredential()
-                .AddInMemoryApiResources(Config.GetApiResources())
-                .AddInMemoryClients(Config.GetClients());
             services.For<IMessageMaker>().Use(new MessageMaker("Hey there."));
 
             services.AddAuthentication()
-                .AddIdentityServerAuthentication(options =>
-                {
-                    options.Authority = "auth";
-                    options.RequireHttpsMetadata = true;
-                });
+                .AddCookie();
+            services.AddAuthorization();
 
             services.AddHttpClient();
         }
 
         public void Configure(IApplicationBuilder app)
         {
-            app.UseIdentityServer();
+            app.UseAuthentication();
+            app.UseAuthorization();
 
             app.Run(c =>
             {
                 var maker = c.RequestServices.GetService<IMessageMaker>();
                 return c.Response.WriteAsync(maker.ToString());
             });
-        }
-    }
-
-    public class Config
-    {
-        public static IEnumerable<ApiResource> GetApiResources()
-        {
-            return new List<ApiResource>
-            {
-                new("api1", "My API")
-            };
-        }
-
-        public static IEnumerable<Client> GetClients()
-        {
-            return new List<Client>
-            {
-                new()
-                {
-                    ClientId = "client",
-
-                    // no interactive user, use the clientid/secret for authentication
-                    AllowedGrantTypes = GrantTypes.ClientCredentials,
-
-                    // secret for authentication
-                    ClientSecrets =
-                    {
-                        new Secret("secret".Sha256())
-                    },
-
-                    // scopes that client has access to
-                    AllowedScopes =
-                    {
-                        "api1"
-                    }
-                }
-            };
         }
     }
 

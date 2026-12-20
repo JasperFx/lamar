@@ -16,7 +16,7 @@ public abstract class ScopedResolver<T> : IResolver
             return service;
         }
 
-        lock (_locker)
+        lock (scope.ScopedLockFor(_locker))
         {
             if (scope.Services.TryFind(Hash, out service))
             {
@@ -24,7 +24,7 @@ public abstract class ScopedResolver<T> : IResolver
             }
 
             service = Build(scope);
-            scope.Services = scope.Services.AddOrUpdate(Hash, service);
+            scope.StoreService(Hash, service);
 
             scope.TryAddDisposable(service);
 

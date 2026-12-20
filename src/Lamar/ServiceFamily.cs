@@ -84,6 +84,7 @@ public class ServiceFamily
                 {
                     wrapped.Lifetime = originalLifetime;
                     wrapped.Name = originalName;
+                    wrapped.IsExplicitlyNamed = current.IsExplicitlyNamed;
                     wrapped.ServiceKey = current.ServiceKey;
                     wrapped.IsClosedFromOpenGeneric = current.IsClosedFromOpenGeneric;
 
@@ -115,9 +116,20 @@ public class ServiceFamily
         instances = applyDecorators(decoration, instances).ToArray();
 
         var currentDefault = Default;
+        var previousByName = new Dictionary<string, Instance>(_instances);
 
         var all = All.Concat(instances).ToArray();
         makeNamesUnique(all);
+
+        // A new instance that takes over a name from an earlier one must not inherit that name's slot
+        // in the object cache, or it would be handed the earlier instance's singleton
+        foreach (var instance in instances)
+        {
+            if (previousByName.TryGetValue(instance.Name, out var previous) && !ReferenceEquals(previous, instance))
+            {
+                instance.MoveToNewCacheSlot();
+            }
+        }
 
         _instances.Clear();
 
@@ -302,19 +314,45 @@ public class ServiceFamily
         _anyKeyNames.Clear();
     }
 
-    private void makeNamesUnique(IEnumerable<Instance> instances)
+    // Instances that share a name get unique names. When the name was given by the user with Named(),
+    // the last registration keeps it, so a lookup by that name finds the last one, the
+    // same way the last unnamed registration is the default (#224, #343). The earlier ones stay
+    // registered under new names. Instances named by Lamar and keyed instances are all renamed; keyed
+    // lookups go by the key, not the name
+    private static void makeNamesUnique(Instance[] instances)
     {
-        instances
+        var duplicates = instances
             .GroupBy(x => x.Name)
             .Select(x => x.ToArray())
             .Where(x => x.Length > 1)
-            .Each(array =>
+            .ToArray();
+
+        if (duplicates.Length == 0)
+        {
+            return;
+        }
+
+        var taken = new HashSet<string>(instances.Select(x => x.Name));
+
+        foreach (var array in duplicates)
+        {
+            var last = array[array.Length - 1];
+            var lastKeepsName = last.IsExplicitlyNamed && !last.IsKeyedService;
+            var count = lastKeepsName ? array.Length - 1 : array.Length;
+
+            var suffix = 0;
+            for (var i = 0; i < count; i++)
             {
-                for (var i = 0; i < array.Length; i++)
+                string name;
+                do
                 {
-                    array[i].Name += (i + 1).ToString();
-                }
-            });
+                    name = array[i].Name + ++suffix;
+                } while (taken.Contains(name));
+
+                taken.Add(name);
+                array[i].Name = name;
+            }
+        }
     }
 
 
@@ -342,6 +380,7 @@ public class ServiceFamily
             }
 
             clone.Name = x.Name;
+            clone.IsExplicitlyNamed = x.IsExplicitlyNamed;
             clone.ServiceKey = x.ServiceKey;
             clone.IsClosedFromOpenGeneric = true;
             return clone;

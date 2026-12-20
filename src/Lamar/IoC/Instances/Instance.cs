@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using ImTools;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core;
@@ -47,7 +50,13 @@ public abstract class Instance
     public Type ServiceType { get; }
     public Type ImplementationType { get; }
 
+    /// <summary>
+    ///     The key of this instance's slot in a scope's object cache. It is unique per service type and
+    ///     name for the life of the process, so two different services can never share a cached object
+    /// </summary>
     public int Hash { get; set; }
+
+    private int _id;
 
     private ServiceLifetime _lifetime = ServiceLifetime.Transient;
 
@@ -76,7 +85,8 @@ public abstract class Instance
         set
         {
             _name = value;
-            Hash = GetHashCode();
+            _id = HashCode(ServiceType, value);
+            Hash = _id;
         }
     }
 
@@ -444,7 +454,7 @@ public abstract class Instance
 
     protected void store(Scope scope, object service)
     {
-        scope.Services = scope.Services.AddOrUpdate(Hash, service);
+        scope.StoreService(Hash, service);
     }
 
     /// <summary>
@@ -459,12 +469,30 @@ public abstract class Instance
 
     public sealed override int GetHashCode()
     {
-        return HashCode(ServiceType, Name);
+        return _id;
     }
 
+    // Lamar 16 combined Type.GetHashCode() and string.GetHashCode(), which are randomized per process,
+    // so two different services could share a 32-bit hash and so a cache slot, and one of them was
+    // then served the other's object (#433). Every distinct (service type, name) now gets its own
+    // sequential id instead. The table is weak on the type so a collectible assembly can be unloaded
+    private static readonly ConditionalWeakTable<Type, ConcurrentDictionary<string, int>> _ids = new();
+    private static int _lastId;
+
+    // Gives this instance a slot in the object cache that nothing else has used
+    internal void MoveToNewCacheSlot()
+    {
+        Hash = Interlocked.Increment(ref _lastId);
+    }
+
+    /// <summary>
+    ///     The id of a service type and instance name: the same for the same type and name, and different
+    ///     for any other type or name, for the life of the process
+    /// </summary>
     public static int HashCode(Type serviceType, string name = null)
     {
-        return (serviceType.GetHashCode() * 397) ^ (name ?? "default").GetHashCode();
+        var byName = _ids.GetValue(serviceType, static _ => new ConcurrentDictionary<string, int>());
+        return byName.GetOrAdd(name ?? "default", static _ => Interlocked.Increment(ref _lastId));
     }
 
     public virtual Instance CloseType(Type serviceType, Type[] templateTypes)

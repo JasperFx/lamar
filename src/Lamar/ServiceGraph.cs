@@ -667,10 +667,15 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     public Func<Scope, object> FindResolver(Type serviceType)
     {
-        if (_byType.TryFind(serviceType, out var resolver))
-        {
-            return resolver;
-        }
+        return _byType.TryFind(serviceType, out var resolver) ? resolver : buildResolver(serviceType);
+    }
+
+    // Kept out of FindResolver() on purpose: the singleton resolver below is a lambda that captures
+    // serviceType, and the compiler allocates the closure for a captured parameter when the method is
+    // entered, so FindResolver() allocated it on every call, cache hits included
+    private Func<Scope, object> buildResolver(Type serviceType)
+    {
+        Func<Scope, object> resolver;
 
         lock (_familyLock)
         {

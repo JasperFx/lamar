@@ -339,8 +339,9 @@ public class dependency_inlining
 
         theCode.ShouldNotContain(nameof(IServiceScopeFactory));
 
+        // IEnumerable<T> is built as an array, as MS DI does
         theCode.ShouldContain(
-            "var widgetList = new System.Collections.Generic.List<StructureMap.Testing.Widget.IWidget>{redWidget, greenWidget, blueWidget};");
+            "var widgetArray = new StructureMap.Testing.Widget.IWidget[]{redWidget, greenWidget, blueWidget};");
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using ImTools;
 using JasperFx.CodeGeneration;
@@ -33,6 +34,28 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
     internal ImHashMap<int, object> Services = ImHashMap<int, object>.Empty;
 
+    /// <summary>
+    ///     Caches a built singleton or scoped service in this scope. Two different services can be built in
+    ///     the same scope at the same time on two threads, each under its own lock, so the map is swapped
+    ///     with a compare and exchange: a plain assignment could drop the other thread's entry, and that
+    ///     service would then be built a second time in the same scope
+    /// </summary>
+    internal void StoreService(int hash, object service)
+    {
+        var current = Services;
+        while (true)
+        {
+            var updated = current.AddOrUpdate(hash, service);
+            var original = Interlocked.CompareExchange(ref Services, updated, current);
+            if (ReferenceEquals(original, current))
+            {
+                return;
+            }
+
+            current = original;
+        }
+    }
+
     public Scope(IServiceCollection services)
     {
         Root = this;
@@ -61,9 +84,26 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
 
     // Disposables in order of creation, so they can be disposed in reverse order. Allocated on
-    // first use and guarded by its own lock, which is only taken when a disposable is tracked
+    // first use and guarded by SyncRoot
     private List<IDisposable> _disposables;
-    private readonly object _disposablesLock = new();
+
+    /// <summary>
+    ///     This scope's lock. It guards the tracked disposables and, in a nested scope, the creation of
+    ///     the scope's own scoped services, so two requests never wait on each other the way they did
+    ///     when every scope shared one lock per scoped service. The root scope still locks per service,
+    ///     as it does for singletons, so a singleton that depends on a scoped service resolved from the
+    ///     root cannot deadlock against it
+    /// </summary>
+    internal readonly object SyncRoot = new();
+
+    /// <summary>
+    ///     The lock to hold while building a scoped service in this scope: the scope's own lock in a
+    ///     nested scope, the service's own lock in the root scope
+    /// </summary>
+    internal object ScopedLockFor(object serviceLock)
+    {
+        return ReferenceEquals(this, Root) ? serviceLock : SyncRoot;
+    }
 
     /// <summary>
     ///     A snapshot of the disposable objects this scope tracks, in the order they were created.
@@ -73,7 +113,7 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
     {
         get
         {
-            lock (_disposablesLock)
+            lock (SyncRoot)
             {
                 return _disposables?.ToArray() ?? Array.Empty<IDisposable>();
             }
@@ -84,39 +124,72 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
     internal void AddDisposable(IDisposable disposable)
     {
-        lock (_disposablesLock)
+        lock (SyncRoot)
         {
             (_disposables ??= new List<IDisposable>()).Add(disposable);
         }
     }
 
     // Takes the tracked disposables in reverse order of creation, without duplicates, and lets go
-    // of them so that nothing the scope tracked is kept alive after it is disposed
-    private IDisposable[] takeDisposablesForDisposal()
+    // of them so that nothing the scope tracked is kept alive after it is disposed. Null if there are none
+    private List<IDisposable> takeDisposablesForDisposal()
     {
         List<IDisposable> disposables;
-        lock (_disposablesLock)
+        lock (SyncRoot)
         {
             disposables = _disposables;
             _disposables = null;
         }
 
-        if (disposables == null || disposables.Count == 0)
+        if (disposables == null)
         {
-            return Array.Empty<IDisposable>();
+            return null;
         }
 
-        var seen = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
-        var ordered = new List<IDisposable>(disposables.Count);
-        for (var i = disposables.Count - 1; i >= 0; i--)
+        // The list belongs to this method now, so reorder it in place rather than copying it
+        disposables.Reverse();
+        removeDuplicates(disposables);
+
+        return disposables;
+    }
+
+    // Keeps the first, so most recently created, occurrence of each object. A typical scope tracks a
+    // handful of objects, and a linear search through those costs less than a HashSet
+    private static void removeDuplicates(List<IDisposable> disposables)
+    {
+        if (disposables.Count > 32)
         {
-            if (seen.Add(disposables[i]))
+            removeDuplicatesWithHashSet(disposables);
+            return;
+        }
+
+        var count = 0;
+        for (var i = 0; i < disposables.Count; i++)
+        {
+            var candidate = disposables[i];
+            var duplicate = false;
+            for (var j = 0; j < count; j++)
             {
-                ordered.Add(disposables[i]);
+                if (ReferenceEquals(disposables[j], candidate))
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+
+            if (!duplicate)
+            {
+                disposables[count++] = candidate;
             }
         }
 
-        return ordered.ToArray();
+        disposables.RemoveRange(count, disposables.Count - count);
+    }
+
+    private static void removeDuplicatesWithHashSet(List<IDisposable> disposables)
+    {
+        var seen = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        disposables.RemoveAll(x => !seen.Add(x));
     }
 
     public IServiceProvider ServiceProvider => this;
@@ -141,7 +214,7 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
         var distinctDisposables = takeDisposablesForDisposal();
 
-        if (DisposalLock == DisposalLock.Ignore)
+        if (DisposalLock == DisposalLock.Ignore || distinctDisposables == null)
         {
             return;
         }
@@ -166,7 +239,7 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
         var distinctDisposables = takeDisposablesForDisposal();
 
-        if (DisposalLock == DisposalLock.Ignore)
+        if (DisposalLock == DisposalLock.Ignore || distinctDisposables == null)
         {
             return;
         }
