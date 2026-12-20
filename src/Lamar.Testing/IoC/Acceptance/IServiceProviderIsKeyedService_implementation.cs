@@ -7,7 +7,6 @@ using Xunit;
 
 namespace Lamar.Testing.IoC.Acceptance;
 
-#if NET9_0_OR_GREATER
 public class IServiceProviderIsKeyedService_implementation
 {
     [Fact]
@@ -118,4 +117,3 @@ public class IServiceProviderIsKeyedService_implementation
     {
     }
 }
-#endif

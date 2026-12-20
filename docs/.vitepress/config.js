@@ -33,6 +33,10 @@ module.exports = {
             {
               text: 'What is Lamar',
               link: '/guide/'
+            },
+            {
+              text: 'Migrating from Lamar 16 to 17',
+              link: '/guide/migration-16-to-17'
             },]
         },
         {

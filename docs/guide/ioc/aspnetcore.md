@@ -121,8 +121,6 @@ To play it safe, add any registrations or configuration directly related to MVC 
 
 To set up for a worker service, you'll use the same ConfigureContainer() albeit with a different signature.
 
-<!-- snippet: sample_startup-worker-service -->
-<a id='snippet-sample_startup-worker-service'></a>
 ```cs
 public static IHostBuilder CreateHostBuilder(string[] args) =>
 	Host.CreateDefaultBuilder(args)
@@ -142,8 +140,6 @@ public static IHostBuilder CreateHostBuilder(string[] args) =>
 			});
 		});
 ```
-<sup><a href='https://github.com/JasperFx/lamar/blob/master/src/SampleWorkerApp/Program.cs#L18-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_startup-worker-service' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
 
 ## Extended Command Line Diagnostics for ASP.Net Core
 
@@ -155,8 +151,6 @@ New with the Lamar 3.1.0 release is a separate Nuget package named *Lamar.Diagno
 
 First, you need to be using the [Oakton.AspNetCore](https://jasperfx.github.io/oakton/documentation/aspnetcore/) package to execute commands in your ASP.Net Core application like this:
 
-<!-- snippet: sample_using-oakton-aspnetcore -->
-<a id='snippet-sample_using-oakton-aspnetcore'></a>
 ```cs
 var registry = new ServiceRegistry();
 registry.Scan(x =>
@@ -181,8 +175,6 @@ return builder
 
     .RunOaktonCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/lamar/blob/master/src/SampleWebApp/Program.cs#L22-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using-oakton-aspnetcore' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
 
 Including this *Lamar.Diagnostics* NuGet into your ASP.Net Core application will add some additional Lamar diagnostic commands. If you open a command line tool to the root directory of your ASP.Net Core project
 with the *Lamar.Diagnostics* and *Oakton.AspNetCore* NuGet installed and type the command for CLI usage `dotnet run -- ?` or `dotnet run -- help`, you'll get something like this:
@@ -278,8 +270,6 @@ In its default usage, `dotnet run -- lamar-validate` will only validate the cont
 You can also add Lamar's container validation and its own environment tests to the *Oakton.AspNetCore* environment check functionality with the following usage of the `IServiceCollection.CheckLamarConfiguration()` extension method from *Lamar.Diagnostics* as shown below
 in a sample `Startup.ConfigureContainer()` method:
 
-<!-- snippet: sample_startup-with-check-lamar-configuration -->
-<a id='snippet-sample_startup-with-check-lamar-configuration'></a>
 ```cs
 public class Startup
 {
@@ -312,8 +302,6 @@ public class Startup
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/lamar/blob/master/src/SampleWebApp/Startup.cs#L16-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_startup-with-check-lamar-configuration' title='Start of snippet'>anchor</a></sup>
-<!-- endSnippet -->
 
 Now, when you run the `dotnet run -- check-env` command for your application, you *should* see a check for the Lamar container:
 
