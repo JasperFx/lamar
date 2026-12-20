@@ -15,6 +15,9 @@ namespace build
         private const string BUILD_VERSION = "5.0.0";
         private const string GITHUB_REPO = "https://github.com/jasperfx/lamar.git";
 
+        // Every target framework the shipped packages build for
+        private static readonly string[] Frameworks = { "net10.0", "net11.0" };
+
         private const string Forwards = @"
 getting_started
 documentation/
@@ -85,6 +88,11 @@ documentation/compilation/frames/injected-fields/
                 RunTests("Lamar.AspNetCoreTests");
                 RunTests("Lamar.AspNetCoreTests.Integration");
                 RunTests("MinimalApiTests");
+                RunTests("OpenApiKeyedServiceIntegrationTests");
+
+                // The official Microsoft.Extensions.DependencyInjection specification suites.
+                // Known gaps are reported as skipped, see https://github.com/JasperFx/lamar/issues/436
+                RunTests("Lamar.SpecificationTests");
             });
             
             Target("commands", DependsOn("compile"),() =>
@@ -92,10 +100,13 @@ documentation/compilation/frames/injected-fields/
                 var original = Directory.GetCurrentDirectory();
                 
                 Directory.SetCurrentDirectory(Path.Combine(original, "src", "LamarDiagnosticsWithNetCore3Demonstrator"));
-                RunCurrentProject("?");
-                RunCurrentProject("lamar-scanning");
-                RunCurrentProject("lamar-services");
-                RunCurrentProject("lamar-validate ConfigOnly");
+                foreach (var framework in Frameworks)
+                {
+                    RunCurrentProject(framework, "?");
+                    RunCurrentProject(framework, "lamar-scanning");
+                    RunCurrentProject(framework, "lamar-services");
+                    RunCurrentProject(framework, "lamar-validate ConfigOnly");
+                }
 
                 Directory.SetCurrentDirectory(original);
             });
@@ -236,9 +247,9 @@ documentation/compilation/frames/injected-fields/
         }
 
 
-        private static void RunCurrentProject(string args)
+        private static void RunCurrentProject(string framework, string args)
         {
-            Run("dotnet", $"run  --framework net9.0 --no-build --no-restore -- {args}");
+            Run("dotnet", $"run --framework {framework} --no-build --no-restore -- {args}");
         }
         
         private static void CopyFilesRecursively(string sourcePath, string targetPath)

@@ -109,14 +109,22 @@ public abstract class Instance
 
     public string DefaultArgName()
     {
-        var argName = Variable.DefaultArgName(ServiceType);
-
-        if (ServiceType.IsGenericType)
-        {
-            argName += "_of_" + ServiceType.GetGenericArguments().Select(t => t.NameInCode().Sanitize()).Join("_");
-        }
+        var argName = ServiceType.IsGenericType
+            ? genericArgName(ServiceType)
+            : Variable.DefaultArgName(ServiceType);
 
         return IsOnlyOneOfServiceType ? argName : argName + Math.Abs(HashCode(ServiceType, Name)).ToString().Replace("-", "_");
+    }
+
+    // JasperFx 3's Variable.DefaultArgName() already folds the generic arguments into the
+    // name (serviceOfWidget), so build Lamar's established "service_of_IWidget" form from the
+    // generic type definition's name instead of appending to that
+    private static string genericArgName(Type serviceType)
+    {
+        var baseName = serviceType.Name.Split('`')[0];
+        baseName = char.ToLowerInvariant(baseName[0]) + baseName.Substring(1);
+
+        return baseName + "_of_" + serviceType.GetGenericArguments().Select(t => t.NameInCode().Sanitize()).Join("_");
     }
 
     internal IEnumerable<Assembly> ReferencedAssemblies()

@@ -1,9 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <Description>Fast ASP.Net Core compatible IoC Tool, Successor to StructureMap</Description>
-        <Version>16.0.1</Version>
+        <Version>17.0.0-alpha.1</Version>
         <Authors>Jeremy D. Miller</Authors>
-        <TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <DebugType>portable</DebugType>
         <AssemblyName>Lamar</AssemblyName>
         <PackageId>Lamar</PackageId>
@@ -18,15 +18,11 @@
         <LangVersion>10.0</LangVersion>
     </PropertyGroup>
 
-  <ItemGroup Condition=" '$(TargetFramework)' == 'net10.0' ">
-     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0"/>
-   </ItemGroup>
-
-    <ItemGroup Condition=" '$(TargetFramework)' == 'net9.0' ">
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.0"/>
+    <ItemGroup Condition=" '$(TargetFramework)' == 'net10.0' ">
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0"/>
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Include="JasperFx" Version="1.10.1" />
+      <PackageReference Include="JasperFx" Version="3.32.1" />
     </ItemGroup>
 </Project>

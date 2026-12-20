@@ -292,8 +292,9 @@ public class dependency_inlining
 
         theCode.ShouldNotContain(nameof(IServiceScopeFactory));
 
+        // JasperFx 3 folds closed generic arguments into the variable name
         theCode.ShouldContain(
-            "var genericServiceUsingMethod = new Lamar.Testing.IoC.Acceptance.GenericServiceUsingMethod<string>();");
+            "var genericServiceUsingMethodOfStringValue = new Lamar.Testing.IoC.Acceptance.GenericServiceUsingMethod<string>();");
 
         theCode.ShouldContain("new Lamar.Testing.IoC.Acceptance.Service<string>(_messageTracker);");
     }
