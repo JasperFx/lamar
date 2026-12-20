@@ -10,6 +10,11 @@ public class LamarMissingRegistrationException : LamarException
     {
     }
 
+    public LamarMissingRegistrationException(Type serviceType, object serviceKey) : base(
+        $"No keyed service registration exists for key '{serviceKey}' ({serviceKey?.GetType().FullName ?? "null"}) of {serviceType.FullNameInCode()}")
+    {
+    }
+
     public LamarMissingRegistrationException(Type serviceType) : base(
         $"No service registrations exist or can be derived for {serviceType.FullNameInCode()}")
     {

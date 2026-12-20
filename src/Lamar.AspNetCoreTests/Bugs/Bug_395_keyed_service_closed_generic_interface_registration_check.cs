@@ -42,8 +42,12 @@ public class Bug_395_keyed_service_closed_generic_interface_registration_check
         {
             var container = host.Services.ShouldBeOfType<Container>();
             
-            container.GetInstance<IGenericService<ClassA>>()
-                .ShouldNotBeNull();
+            container.GetKeyedService<IGenericService<ClassA>>(serviceName)
+                .ShouldBeOfType<ServiceA>();
+
+            // Lamar 17: a keyed registration is never the unkeyed default (#424), as in MS DI
+            container.TryGetInstance<IGenericService<ClassA>>().ShouldBeNull();
+            container.GetService<IGenericService<ClassA>>().ShouldBeNull();
         }
     }
 }

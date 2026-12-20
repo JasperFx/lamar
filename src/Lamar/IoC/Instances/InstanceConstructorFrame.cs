@@ -54,7 +54,7 @@ public class InstanceConstructorFrame : ConstructorFrame, IResolverFrame
 
         if (Next == null && !isDisposed && !Setters.Any())
         {
-            definition.Body.Add(callCtor);
+            definition.Body.Add(boxIfValueType(callCtor));
         }
         else
         {
@@ -78,8 +78,14 @@ public class InstanceConstructorFrame : ConstructorFrame, IResolverFrame
 
             if (Next == null)
             {
-                definition.Body.Add(definition.ExpressionFor(Variable));
+                definition.Body.Add(boxIfValueType(definition.ExpressionFor(Variable)));
             }
         }
+    }
+
+    // The compiled resolver returns object, so a struct has to be boxed
+    private static Expression boxIfValueType(Expression expression)
+    {
+        return expression.Type.IsValueType ? Expression.Convert(expression, typeof(object)) : expression;
     }
 }

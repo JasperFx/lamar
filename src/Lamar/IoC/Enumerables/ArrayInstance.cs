@@ -27,6 +27,17 @@ public class ArrayInstance<T> : GeneratedInstance, IEnumerableInstance
         Name = Variable.DefaultArgName<T[]>();
     }
 
+    private readonly Instance[] _keyedElements;
+
+    // A keyed IEnumerable<T> (GetKeyedServices<T>(key)). The elements are the keyed registrations
+    // for the key, and the array is a singleton when every element is one, as in MS DI
+    internal ArrayInstance(Type serviceType, Instance[] keyedElements, ServiceLifetime lifetime) : base(serviceType,
+        typeof(T[]), lifetime)
+    {
+        _keyedElements = keyedElements;
+        Name = Variable.DefaultArgName<T[]>();
+    }
+
     public IList<Instance> InlineDependencies { get; } = new List<Instance>();
 
     public Instance[] Elements { get; private set; }
@@ -57,7 +68,11 @@ public class ArrayInstance<T> : GeneratedInstance, IEnumerableInstance
 
     protected override IEnumerable<Instance> createPlan(ServiceGraph services)
     {
-        if (InlineDependencies.Any())
+        if (_keyedElements != null)
+        {
+            Elements = _keyedElements;
+        }
+        else if (InlineDependencies.Any())
         {
             Elements = InlineDependencies.ToArray();
         }

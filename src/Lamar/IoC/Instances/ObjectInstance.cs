@@ -57,6 +57,11 @@ public class ObjectInstance : Instance, IDisposable
         };
     }
 
+    protected override Instance cloneForKey(object key)
+    {
+        return new ObjectInstance(ServiceType, Service);
+    }
+
     public override string ToString()
     {
         return "User Supplied Object";

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using ImTools;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Lamar.IoC.Instances;
@@ -22,13 +23,7 @@ public class ServiceFamily
 
         foreach (var instance in instances)
         {
-            instance.IsDefault = false;
             instance.IsOnlyOneOfServiceType = false;
-        }
-
-        if (instances.Any())
-        {
-            instances.Last().IsDefault = true;
         }
 
         if (instances.Length == 1)
@@ -38,18 +33,15 @@ public class ServiceFamily
 
         ServiceType = serviceType;
 
-        Default = instances.LastOrDefault();
-
-
         makeNamesUnique(instances);
 
         foreach (var instance in instances) _instances.Add(instance.Name, instance);
 
         All = instances;
+        Default = selectDefault(instances);
 
         FullNameInCode = serviceType.FullNameInCode();
     }
-
 
     public Type ServiceType { get; }
 
@@ -58,6 +50,10 @@ public class ServiceFamily
     // Has to be in order here
     public Instance[] All { get; private set; }
 
+    /// <summary>
+    ///     The instance resolved for an unkeyed request of the service type: the last unkeyed
+    ///     registration. A keyed registration is never the default
+    /// </summary>
     public Instance Default { get; private set; }
 
     public IReadOnlyDictionary<string, Instance> Instances => _instances;
@@ -88,6 +84,8 @@ public class ServiceFamily
                 {
                     wrapped.Lifetime = originalLifetime;
                     wrapped.Name = originalName;
+                    wrapped.ServiceKey = current.ServiceKey;
+                    wrapped.IsClosedFromOpenGeneric = current.IsClosedFromOpenGeneric;
 
                     current.Lifetime = ServiceLifetime.Transient;
 
@@ -118,16 +116,6 @@ public class ServiceFamily
 
         var currentDefault = Default;
 
-        foreach (var instance in instances) instance.IsDefault = false;
-
-        if (instances.Any())
-        {
-            instances.Last().IsDefault = true;
-        }
-
-        Default = instances.LastOrDefault();
-
-
         var all = All.Concat(instances).ToArray();
         makeNamesUnique(all);
 
@@ -151,6 +139,8 @@ public class ServiceFamily
         }
 
         All = all;
+        Default = selectDefault(all);
+
 
         if (currentDefault == null && Default != null)
         {
@@ -160,16 +150,156 @@ public class ServiceFamily
         return currentDefault == Default ? AppendState.SameDefault : AppendState.NewDefault;
     }
 
+    // The last unkeyed registration wins. For a closed generic service type, an exact closed
+    // registration beats one closed from an open generic registration, as it does in MS DI
+    private static Instance selectDefault(Instance[] instances)
+    {
+        var unkeyed = instances.Where(x => !x.IsKeyedService).ToArray();
+        var @default = unkeyed.LastOrDefault(x => !x.IsClosedFromOpenGeneric) ?? unkeyed.LastOrDefault();
+
+        foreach (var instance in instances) instance.IsDefault = ReferenceEquals(instance, @default);
+
+        return @default;
+    }
+
     public override string ToString()
     {
         return $"{nameof(ServiceType)}: {ServiceType.FullNameInCode()}";
     }
 
+    /// <summary>
+    ///     Finds an instance by name for Lamar's named instance API. A keyed registration whose key is
+    ///     this string comes first (the last one wins), then an instance with this name
+    /// </summary>
+    /// <param name="name"></param>
+    /// <returns></returns>
     public Instance InstanceFor(string name)
     {
-        return Instances.ContainsKey(name)
-            ? Instances[name]
+        if (name == null)
+        {
+            return null;
+        }
+
+        var keyed = KeyedInstanceFor(name);
+        if (keyed != null)
+        {
+            return keyed;
+        }
+
+        return _instances.TryGetValue(name, out var instance)
+            ? instance
             : _instances.Values.ToArray().FirstOrDefault(x => x.Name == name);
+    }
+
+    private ImHashMap<object, Instance> _anyKeyCopies = ImHashMap<object, Instance>.Empty;
+
+    /// <summary>
+    ///     The last keyed registration whose key equals serviceKey. AnyKey registrations are not
+    ///     matched unless serviceKey is itself <see cref="KeyedService.AnyKey" />
+    /// </summary>
+    public Instance KeyedInstanceFor(object serviceKey)
+    {
+        if (serviceKey == null)
+        {
+            return null;
+        }
+
+        for (var i = All.Length - 1; i >= 0; i--)
+        {
+            var instance = All[i];
+            if (instance.IsKeyedService && serviceKey.Equals(instance.ServiceKey))
+            {
+                return instance;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Every keyed registration that answers an IEnumerable&lt;T&gt; request for serviceKey, in registration
+    ///     order. <see cref="KeyedService.AnyKey" /> matches every keyed registration; AnyKey registrations
+    ///     themselves are never included
+    /// </summary>
+    public Instance[] KeyedInstancesFor(object serviceKey)
+    {
+        if (serviceKey == null)
+        {
+            return All.Where(x => !x.IsKeyedService).ToArray();
+        }
+
+        var isAnyKey = ReferenceEquals(serviceKey, KeyedService.AnyKey);
+
+        return All.Where(x => x.IsKeyedService && !x.IsAnyKeyRegistration &&
+                              (isAnyKey || serviceKey.Equals(x.ServiceKey))).ToArray();
+    }
+
+    /// <summary>
+    ///     A Lamar named instance (named with Named() or [InstanceName]) that answers a keyed request
+    ///     for this string key. Keyed registrations are matched by key, not here
+    /// </summary>
+    internal Instance ExplicitlyNamedInstanceFor(string name)
+    {
+        return _instances.TryGetValue(name, out var instance) && instance.IsExplicitlyNamed &&
+               !instance.IsKeyedService
+            ? instance
+            : null;
+    }
+
+    internal bool HasAnyKeyRegistration => All.Any(x => x.IsAnyKeyRegistration);
+
+    /// <summary>
+    ///     The copy of the last <see cref="KeyedService.AnyKey" /> registration made for serviceKey, built and
+    ///     planned on first use. Null if there is no AnyKey registration
+    /// </summary>
+    internal Instance AnyKeyInstanceFor(object serviceKey, ServiceGraph services)
+    {
+        if (serviceKey == null || ReferenceEquals(serviceKey, KeyedService.AnyKey))
+        {
+            return null;
+        }
+
+        if (_anyKeyCopies.TryFind(serviceKey, out var copy))
+        {
+            return copy;
+        }
+
+        var template = All.LastOrDefault(x => x.IsAnyKeyRegistration);
+        if (template == null)
+        {
+            return null;
+        }
+
+        // The caller (ServiceGraph) holds its family lock here, which also guards planning
+        var keyName = Instance.NameForKey(serviceKey) ?? "key";
+        var name = template.Name + "_" + keyName;
+        var suffix = 1;
+        while (_instances.ContainsKey(name) || _anyKeyNames.Contains(name))
+        {
+            name = template.Name + "_" + keyName + "_" + ++suffix;
+        }
+
+        copy = template.CloneForKey(serviceKey, name);
+        if (copy == null)
+        {
+            // This kind of Instance cannot be copied per key, so every key gets the registration itself
+            return template;
+        }
+
+        _anyKeyNames.Add(name);
+        copy.CreatePlan(services);
+
+        _anyKeyCopies = _anyKeyCopies.AddOrUpdate(serviceKey, copy);
+
+        return copy;
+    }
+
+    private readonly HashSet<string> _anyKeyNames = new();
+
+    internal void ResetAnyKeyCopies()
+    {
+        _anyKeyCopies = ImHashMap<object, Instance>.Empty;
+        _anyKeyNames.Clear();
     }
 
     private void makeNamesUnique(IEnumerable<Instance> instances)
@@ -212,6 +342,8 @@ public class ServiceFamily
             }
 
             clone.Name = x.Name;
+            clone.ServiceKey = x.ServiceKey;
+            clone.IsClosedFromOpenGeneric = true;
             return clone;
         }).Where(x => x != null).ToArray();
 
