@@ -84,7 +84,7 @@ public class ArrayInstance<T> : GeneratedInstance, IEnumerableInstance
             // same service type doesn't end up as a T[] element. Otherwise inlining the
             // mirror's Singleton via QuickResolve invokes the mirror's factory, which calls
             // sp.GetServices(T) again and recursively re-enters codegen — stack overflow.
-            Elements = services.FindAll(typeof(T)).Where(x => !x.IsKeyedService).ToArray();
+            Elements = services.FindAllUnkeyed(typeof(T));
         }
 
         return Elements;

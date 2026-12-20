@@ -290,7 +290,11 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
             .GroupBy(x => x.ServiceType)
             .Select(group => buildFamilyForInstanceGroup(services, group));
 
-        foreach (var family in serviceFamilies) _families = _families.AddOrUpdate(family.ServiceType, family);
+        foreach (var family in serviceFamilies)
+        {
+            _families = _families.AddOrUpdate(family.ServiceType, family);
+            _registeredServiceTypes.Add(family.ServiceType);
+        }
     }
 
     private ServiceFamily buildFamilyForInstanceGroup(IServiceCollection services,
@@ -597,35 +601,71 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
         return CanBeServiceByNetCoreRules(serviceType);
     }
 
+    // The families that answer IServiceProviderIsService and IServiceProviderIsKeyedService, cached apart
+    // from _families. Asking whether a type is a service must not change what Lamar resolves for it, and
+    // the answer must not depend on what was resolved before it was asked
+    private ImHashMap<Type, ServiceFamily> _netCoreFamilies = ImHashMap<Type, ServiceFamily>.Empty;
+
+    // Every service type with a registration of its own, guarded by _familyLock
+    private readonly HashSet<Type> _registeredServiceTypes = new();
+
     private ServiceFamily findFamilyByNetCoreRules(Type serviceType)
     {
-        if (_families.TryFind(serviceType, out var family))
+        if (_netCoreFamilies.TryFind(serviceType, out var family))
         {
             return family;
         }
 
         lock (_familyLock)
         {
-            if (_families.TryFind(serviceType, out family))
+            if (_netCoreFamilies.TryFind(serviceType, out family))
             {
                 return family;
             }
 
-            family = TryToCreateMissingFamilyWithNetCoreRules(serviceType);
-            _families = _families.AddOrUpdate(serviceType, family);
-
-            if (!_inPlanning)
-            {
-                buildOutMissingResolvers();
-
-                if (family != null)
-                {
-                    rebuildReferencedAssemblyArray();
-                }
-            }
+            family = buildFamilyByNetCoreRules(serviceType);
+            _netCoreFamilies = _netCoreFamilies.AddOrUpdate(serviceType, family);
 
             return family;
         }
+    }
+
+    // MS DI answers from the registrations alone, so an unregistered concrete type is not a service even
+    // though Lamar can build one. A collection Lamar builds (T[], List<T>, IList<T>, ICollection<T>,
+    // IReadOnlyList<T>, IReadOnlyCollection<T>) is a service only when its element type is
+    private ServiceFamily buildFamilyByNetCoreRules(Type serviceType)
+    {
+        if (_registeredServiceTypes.Contains(serviceType))
+        {
+            return ResolveFamily(serviceType);
+        }
+
+        if (isLamarCollectionType(serviceType, out var elementType))
+        {
+            return CanBeServiceByNetCoreRules(elementType) ? ResolveFamily(serviceType) : null;
+        }
+
+        return TryToCreateMissingFamilyWithNetCoreRules(serviceType);
+    }
+
+    // The collection types EnumerablePolicy builds, other than IEnumerable<T>, which is always a service
+    private static bool isLamarCollectionType(Type serviceType, out Type elementType)
+    {
+        if (serviceType.IsArray)
+        {
+            elementType = serviceType.GetElementType();
+            return true;
+        }
+
+        if (serviceType.IsConstructedGenericType && serviceType.GetGenericTypeDefinition() != typeof(IEnumerable<>) &&
+            serviceType.IsEnumerable())
+        {
+            elementType = serviceType.GetGenericArguments()[0];
+            return true;
+        }
+
+        elementType = null;
+        return false;
     }
 
     public ServiceFamily ResolveFamily(Type serviceType)
@@ -723,9 +763,21 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
         return ResolveFamily(serviceType)?.Default;
     }
 
+    /// <summary>
+    ///     Every registration of the service type in registration order, keyed ones included
+    /// </summary>
     public Instance[] FindAll(Type serviceType)
     {
-        return ResolveFamily(serviceType)?.All ?? new Instance[0];
+        return ResolveFamily(serviceType)?.All ?? Array.Empty<Instance>();
+    }
+
+    /// <summary>
+    ///     The unkeyed registrations of the service type in registration order. This is what an
+    ///     unkeyed IEnumerable&lt;T&gt; contains and what GetAllInstances() returns, as MS DI defines it
+    /// </summary>
+    public Instance[] FindAllUnkeyed(Type serviceType)
+    {
+        return ResolveFamily(serviceType)?.Unkeyed ?? Array.Empty<Instance>();
     }
 
     public bool CouldBuild(Type concreteType, out string message)
@@ -782,18 +834,21 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
                 $"Detected some kind of bi-directional dependency while trying to discover and plan a missing service registration. Examining types: {_lookingFor.Select(x => x.FullNameInCode()).Join(", ")}");
         }
 
-        _lookingFor.Add(serviceType);
-
         if (serviceType.ShouldIgnore())
         {
             return new ServiceFamily(serviceType, DecoratorPolicies);
         }
 
-        var found = FamilyPolicies.FirstValue(x => x.Build(serviceType, this));
+        _lookingFor.Add(serviceType);
 
-        _lookingFor.Remove(serviceType);
-
-        return found;
+        try
+        {
+            return FamilyPolicies.FirstValue(x => x.Build(serviceType, this));
+        }
+        finally
+        {
+            _lookingFor.Remove(serviceType);
+        }
     }
 
     internal ServiceFamily TryToCreateMissingFamilyWithNetCoreRules(Type serviceType)
@@ -804,33 +859,24 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
                 $"Detected some kind of bi-directional dependency while trying to discover and plan a missing service registration. Examining types: {_lookingFor.Select(x => x.FullNameInCode()).Join(", ")}");
         }
 
-        _lookingFor.Add(serviceType);
-
         if (serviceType.ShouldIgnore())
         {
             return new ServiceFamily(serviceType, DecoratorPolicies);
         }
 
-        Type serviceTypeToLookFor = getServiceTypeThatTakesCollectionsIntoAccount(serviceType);
+        _lookingFor.Add(serviceType);
 
-        var found = FamilyPolicies.Where(x => x is not ConcreteFamilyPolicy)
-            .FirstValue(x => x.Build(serviceTypeToLookFor, this));
-
-        _lookingFor.Remove(serviceType);
-
-        return found;
-    }
-
-    private Type getServiceTypeThatTakesCollectionsIntoAccount(Type serviceType)
-    {
-        if (!typeof(IEnumerable).IsAssignableFrom(serviceType) || serviceType.GetGenericArguments().Length != 1 || serviceType.GetGenericTypeDefinition() == typeof(IEnumerable<>)) 
-            return serviceType;
-
-        Type type = serviceType.GetGenericArguments().Single();
-
-        bool isTypeRegistered = _services.Any(descriptor => descriptor.ServiceType == type);
-
-        return isTypeRegistered ? serviceType : type;
+        try
+        {
+            // Every way Lamar builds an unregistered service type except building a concrete type, which
+            // MS DI never does. The family is only used to answer IsService() and IsKeyedService()
+            return FamilyPolicies.Where(x => x is not ConcreteFamilyPolicy)
+                .FirstValue(x => x.Build(serviceType, this));
+        }
+        finally
+        {
+            _lookingFor.Remove(serviceType);
+        }
     }
     
     internal void ClearPlanning()
@@ -865,6 +911,8 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
             foreach (var group in groups)
             {
+                _registeredServiceTypes.Add(group.Key);
+
                 if (_families.TryFind(group.Key, out var family))
                 {
                     if (family.Append(group, DecoratorPolicies) == AppendState.NewDefault)
@@ -883,6 +931,10 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
             // Keyed lookups are cached by key, so start them over against the new registrations
             _byKey = ImHashMap<Type, ImHashMap<object, Func<Scope, object>>>.Empty;
             _keyedEnumerables = ImHashMap<Type, ImHashMap<object, Instance>>.Empty;
+
+            // and so are the IsService() answers
+            _netCoreFamilies = ImHashMap<Type, ServiceFamily>.Empty;
+
             foreach (var family in _families.Enumerate().Select(x => x.Value).Where(x => x != null))
             {
                 family.ResetAnyKeyCopies();

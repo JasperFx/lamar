@@ -62,7 +62,7 @@ public class ListInstance<T> : GeneratedInstance, IEnumerableInstance
             // as an IEnumerable<T> element. Otherwise inlining the mirror's Singleton via
             // QuickResolve invokes the mirror's factory, which calls sp.GetServices(T) again
             // and recursively re-enters ListInstance/ArrayInstance code-gen — stack overflow.
-            Elements = services.FindAll(typeof(T)).Where(x => !x.IsKeyedService).ToArray();
+            Elements = services.FindAllUnkeyed(typeof(T));
         }
 
         return Elements;

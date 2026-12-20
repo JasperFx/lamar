@@ -111,24 +111,31 @@ public interface IServiceContext : IServiceProvider, IDisposable, IAsyncDisposab
     /// <summary>
     ///     Suitable for building concrete types that will be resolved only a few times
     ///     to avoid the cost of having to register or build out a pre-compiled "build plan"
-    ///     internally
+    ///     internally. Builds the same registrations as <see cref="GetAllInstances{T}" />: the unkeyed
+    ///     registrations of <typeparamref name="T" /> in registration order
     /// </summary>
     /// <typeparam name="T"></typeparam>
     /// <returns></returns>
     IReadOnlyList<T> QuickBuildAll<T>();
 
     /// <summary>
-    ///     Creates or resolves all registered instances of type <typeparamref name="T" />.
+    ///     Creates or resolves every unkeyed registration of <typeparamref name="T" /> in registration order,
+    ///     the same services an unkeyed IEnumerable&lt;T&gt; resolves. Keyed registrations are left out,
+    ///     as Microsoft DI does; use GetKeyedServices&lt;T&gt;(key), or
+    ///     GetKeyedServices&lt;T&gt;(KeyedService.AnyKey) for every keyed registration. Lamar named instances
+    ///     are unkeyed, so they are included
     /// </summary>
     /// <typeparam name="T">The type which instances are to be created or resolved.</typeparam>
-    /// <returns>All created or resolved instances of type <typeparamref name="T" />.</returns>
+    /// <returns>The created or resolved instances of type <typeparamref name="T" />.</returns>
     IReadOnlyList<T> GetAllInstances<T>();
 
     /// <summary>
-    ///     Creates or resolves all registered instances of the <paramref name="serviceType" />.
+    ///     Creates or resolves every unkeyed registration of <paramref name="serviceType" /> in registration
+    ///     order, the same services an unkeyed IEnumerable&lt;T&gt; resolves. Keyed registrations are left out,
+    ///     as Microsoft DI does
     /// </summary>
     /// <param name="serviceType">The type which instances are to be created or resolved.</param>
-    /// <returns>All created or resolved instances of type <paramref name="serviceType" />.</returns>
+    /// <returns>The created or resolved instances of type <paramref name="serviceType" />.</returns>
     IEnumerable GetAllInstances(Type serviceType);
 
     /// <summary>

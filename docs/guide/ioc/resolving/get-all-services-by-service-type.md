@@ -66,3 +66,42 @@ public void get_all_instances()
 ```
 <sup><a href='https://github.com/JasperFx/lamar/blob/master/src/StructureMap.Testing/Examples/Resolving/SimpleScenarios.cs#L50-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_get-all-instances-1' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+## Keyed registrations
+
+`GetAllInstances<T>()`, `GetAllInstances(Type)` and `QuickBuildAll<T>()` return the same services as an unkeyed
+`IEnumerable<T>`: the **unkeyed** registrations of `T` in registration order, as the Microsoft DI specification
+defines it. Keyed registrations are left out. Lamar named instances are not keyed, so they are included.
+Ask for keyed registrations with `GetKeyedServices<T>(key)`, or for all of them with
+`GetKeyedServices<T>(KeyedService.AnyKey)`:
+
+<!-- snippet: sample_get_all_instances_leaves_keyed_registrations_out -->
+<a id='snippet-sample_get_all_instances_leaves_keyed_registrations_out'></a>
+```cs
+var container = Container.For(services =>
+{
+    services.AddSingleton<IGreeter, Hello>();
+    services.AddKeyedSingleton<IGreeter, Hola>("spanish");
+    services.AddKeyedSingleton<IGreeter, Bonjour>(KeyedService.AnyKey);
+
+    // A Lamar named instance is not keyed
+    services.For<IGreeter>().Add<Hallo>().Named("german").Singleton();
+
+    // A null key means unkeyed
+    services.AddKeyedSingleton<IGreeter, Ciao>(null);
+});
+
+// The unkeyed registrations in registration order, the same services as IEnumerable<T>
+var unkeyed = new[] { typeof(Hello), typeof(Hallo), typeof(Ciao) };
+
+container.GetAllInstances<IGreeter>().Select(x => x.GetType()).ShouldBe(unkeyed);
+container.GetServices<IGreeter>().Select(x => x.GetType()).ShouldBe(unkeyed);
+
+// Ask for keyed registrations by key, or for all of them with KeyedService.AnyKey
+container.GetKeyedServices<IGreeter>("spanish").Single().ShouldBeOfType<Hola>();
+container.GetKeyedServices<IGreeter>(KeyedService.AnyKey).Single().ShouldBeOfType<Hola>();
+```
+<sup><a href='https://github.com/JasperFx/lamar/blob/master/src/Lamar.Testing/IoC/Acceptance/get_all_instances_matches_ienumerable.cs#L42-L67' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_get_all_instances_leaves_keyed_registrations_out' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Lamar 16 also returned keyed registrations here. See the [migration guide](/guide/migration-16-to-17).

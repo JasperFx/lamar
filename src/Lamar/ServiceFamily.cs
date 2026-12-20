@@ -38,6 +38,7 @@ public class ServiceFamily
         foreach (var instance in instances) _instances.Add(instance.Name, instance);
 
         All = instances;
+        Unkeyed = selectUnkeyed(instances);
         Default = selectDefault(instances);
 
         FullNameInCode = serviceType.FullNameInCode();
@@ -49,6 +50,13 @@ public class ServiceFamily
 
     // Has to be in order here
     public Instance[] All { get; private set; }
+
+    /// <summary>
+    ///     The unkeyed registrations in registration order: exactly the elements of an unkeyed
+    ///     IEnumerable&lt;T&gt;, and what GetAllInstances() resolves. Keyed registrations, AnyKey ones
+    ///     included, are left out as MS DI does. Lamar named instances are unkeyed, so they are in it
+    /// </summary>
+    public Instance[] Unkeyed { get; private set; }
 
     /// <summary>
     ///     The instance resolved for an unkeyed request of the service type: the last unkeyed
@@ -151,6 +159,7 @@ public class ServiceFamily
         }
 
         All = all;
+        Unkeyed = selectUnkeyed(all);
         Default = selectDefault(all);
 
 
@@ -160,6 +169,11 @@ public class ServiceFamily
         }
 
         return currentDefault == Default ? AppendState.SameDefault : AppendState.NewDefault;
+    }
+
+    private static Instance[] selectUnkeyed(Instance[] instances)
+    {
+        return instances.Where(x => !x.IsKeyedService).ToArray();
     }
 
     // The last unkeyed registration wins. For a closed generic service type, an exact closed

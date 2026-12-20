@@ -23,6 +23,13 @@ Note, if there are not any registrations for whatever `T` is, you'll get an empt
 `IEnumerable<T>` and `T[]` are built as an array, and `IList<T>`, `List<T>` and `ICollection<T>` as a
 `List<T>`. Before Lamar 17, `IEnumerable<T>` was also built as a `List<T>`.
 
+Only the unkeyed registrations of `T` are included, as in Microsoft DI, and `GetAllInstances<T>()` returns the
+same services. Use `GetKeyedServices<T>(key)` for keyed registrations.
+
+`IServiceProviderIsService`, which ASP.NET Core asks about minimal API and `[ApiController]` parameters,
+answers true for `IEnumerable<T>` always, and for the other collection types above only when `T` itself is
+a service. So an `int[]` or `Customer[]` parameter is read from the request, not built by Lamar.
+
 Here's an acceptance test from the Lamar codebase that demonstrates this:
 
 <!-- snippet: sample_EnumerableFamilyPolicy_in_action -->
