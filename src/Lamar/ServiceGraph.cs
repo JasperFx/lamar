@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using ImTools;
 using JasperFx.CodeGeneration;
@@ -151,9 +152,11 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
         services.Add(new ScopeInstance<IServiceContext>());
 
         services.Add(new ScopeInstance<IContainer>());
-        ;
         services.Add(new RootScopeInstance<IServiceScopeFactory>());
-        ;
+
+        // Built in MS DI services that ActivatorUtilities, minimal APIs and others look for
+        services.Add(new ScopeInstance<IServiceProviderIsService>());
+        services.Add(new ScopeInstance<IServiceProviderIsKeyedService>());
     }
 
     internal bool ShouldBeSet(PropertyInfo property)
@@ -227,11 +230,22 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     internal Instance FindInstance(ParameterInfo parameter)
     {
-        if (parameter.TryGetAttribute<FromKeyedServicesAttribute>(out var att2))
+        return FindInstance(parameter, null);
+    }
+
+    /// <summary>
+    ///     Finds the instance for a constructor parameter, honoring [FromKeyedServices] and Lamar's [Named]
+    /// </summary>
+    /// <param name="parameter"></param>
+    /// <param name="parentKey">The service key of the instance being built, for [FromKeyedServices] with no key</param>
+    /// <returns></returns>
+    internal Instance FindInstance(ParameterInfo parameter, object parentKey)
+    {
+        if (TryFindServiceKeyForParameter(parameter, parentKey, out var key))
         {
-            return FindInstance(parameter.ParameterType, att2.Key.ToString());
+            return FindKeyedInstance(parameter.ParameterType, key);
         }
-        
+
         if (parameter.TryGetAttribute<NamedAttribute>(out var att))
         {
             if (att.TypeName.IsNotEmpty())
@@ -245,6 +259,28 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
         }
 
         return FindDefault(parameter.ParameterType);
+    }
+
+    /// <summary>
+    ///     The service key a [FromKeyedServices] parameter asks for. False when the parameter is not keyed,
+    ///     or when its lookup resolves to the null key, which means the unkeyed service
+    /// </summary>
+    internal static bool TryFindServiceKeyForParameter(ParameterInfo parameter, object parentKey, out object key)
+    {
+        key = null;
+        if (!parameter.TryGetAttribute<FromKeyedServicesAttribute>(out var att))
+        {
+            return false;
+        }
+
+        key = att.LookupMode switch
+        {
+            ServiceKeyLookupMode.InheritKey => parentKey,
+            ServiceKeyLookupMode.ExplicitKey => att.Key,
+            _ => null
+        };
+
+        return key != null;
     }
 
     private void organizeIntoFamilies(IServiceCollection services)
@@ -274,31 +310,46 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     private ServiceFamily buildClosedGenericType(Type serviceType, IServiceCollection services)
     {
-        var closed = services.Where(x => x.ServiceType == serviceType && isKeyedServiceSupported(x))
-            .Select(Instance.For);
+        var arguments = serviceType.GetGenericArguments();
 
-        var templated = services
-            .Where(x => x.ServiceType.IsOpenGeneric() && serviceType.Closes(x.ServiceType))
-            .Select(Instance.For)
-            .Select(instance =>
+        // Registration order across closed and open generic registrations, as MS DI does for
+        // IEnumerable<T>. ServiceFamily still prefers an exact closed registration as the default
+        var instances = new List<Instance>();
+        foreach (var descriptor in services)
+        {
+            if (descriptor.ServiceType == serviceType)
             {
-                var arguments = serviceType.GetGenericArguments();
+                if (isKeyedServiceSupported(descriptor))
+                {
+                    instances.Add(Instance.For(descriptor));
+                }
+            }
+            else if (descriptor.ServiceType.IsOpenGeneric() && serviceType.Closes(descriptor.ServiceType))
+            {
+                var template = Instance.For(descriptor);
 
+                Instance closed;
                 try
                 {
-                    return instance.CloseType(serviceType, arguments);
+                    closed = template.CloseType(serviceType, arguments);
                 }
                 catch (Exception)
                 {
-                    return null;
+                    closed = null;
                 }
-            })
-            .Where(x => x != null);
 
+                if (closed == null)
+                {
+                    continue;
+                }
 
-        var instances = templated.Concat(closed).ToArray();
+                template.CopyKeyTo(closed);
+                closed.IsClosedFromOpenGeneric = true;
+                instances.Add(closed);
+            }
+        }
 
-        return new ServiceFamily(serviceType, DecoratorPolicies, instances);
+        return new ServiceFamily(serviceType, DecoratorPolicies, instances.ToArray());
     }
 
     private static bool isKeyedServiceSupported(ServiceDescriptor serviceDescriptor)
@@ -323,9 +374,258 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
         return _families.Contains(serviceType);
     }
 
+    /// <summary>
+    ///     Lamar's named instance lookup: a keyed registration with this string key, else an instance
+    ///     with this name, else an AnyKey registration
+    /// </summary>
     public Instance FindInstance(Type serviceType, string name)
     {
-        return ResolveFamily(serviceType).InstanceFor(name);
+        var family = ResolveFamily(serviceType);
+        var instance = family?.InstanceFor(name);
+        if (instance != null || name == null || family == null || !family.HasAnyKeyRegistration)
+        {
+            return instance;
+        }
+
+        lock (_familyLock)
+        {
+            return family.AnyKeyInstanceFor(name, this);
+        }
+    }
+
+    /// <summary>
+    ///     Finds the instance that answers a keyed request with MS DI semantics. A null key is the unkeyed
+    ///     default. Otherwise: the last keyed registration with an equal key, then (for a string key) a Lamar
+    ///     named instance, then the last AnyKey registration, then a keyed IEnumerable&lt;T&gt; of the
+    ///     element type
+    /// </summary>
+    public Instance FindKeyedInstance(Type serviceType, object serviceKey)
+    {
+        if (serviceKey == null)
+        {
+            return FindDefault(serviceType);
+        }
+
+        if (serviceType.IsGenericTypeDefinition)
+        {
+            return null;
+        }
+
+        var family = ResolveFamily(serviceType);
+
+        var instance = family?.KeyedInstanceFor(serviceKey);
+        if (instance != null)
+        {
+            return instance;
+        }
+
+        if (serviceKey is string name)
+        {
+            instance = family?.ExplicitlyNamedInstanceFor(name);
+            if (instance != null)
+            {
+                return instance;
+            }
+        }
+
+        if (family != null && family.HasAnyKeyRegistration)
+        {
+            lock (_familyLock)
+            {
+                instance = family.AnyKeyInstanceFor(serviceKey, this);
+                if (instance != null)
+                {
+                    return instance;
+                }
+            }
+        }
+
+        return findKeyedEnumerable(serviceType, serviceKey);
+    }
+
+    private ImHashMap<Type, ImHashMap<object, Instance>> _keyedEnumerables =
+        ImHashMap<Type, ImHashMap<object, Instance>>.Empty;
+
+    private Instance findKeyedEnumerable(Type serviceType, object serviceKey)
+    {
+        if (!isKeyedEnumerableType(serviceType, out var elementType))
+        {
+            return null;
+        }
+
+        if (_keyedEnumerables.TryFind(serviceType, out var byKey) && byKey.TryFind(serviceKey, out var instance))
+        {
+            return instance;
+        }
+
+        lock (_familyLock)
+        {
+            if (_keyedEnumerables.TryFind(serviceType, out byKey) && byKey.TryFind(serviceKey, out instance))
+            {
+                return instance;
+            }
+
+            var elements = ResolveFamily(elementType)?.KeyedInstancesFor(serviceKey) ?? Array.Empty<Instance>();
+
+            var lifetime = elements.All(x => x.Lifetime == ServiceLifetime.Singleton)
+                ? ServiceLifetime.Singleton
+                : ServiceLifetime.Transient;
+
+            var instanceType = typeof(ArrayInstance<>).MakeGenericType(elementType);
+            instance = (Instance)Activator.CreateInstance(instanceType,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
+                new object[] { serviceType, elements, lifetime }, null);
+
+            instance.ServiceKey = serviceKey;
+            instance.Name = "keyed_" + Instance.NameForKey(serviceKey) + "_" + Interlocked.Increment(ref _keyedEnumerableCount);
+            instance.CreatePlan(this);
+
+            byKey ??= ImHashMap<object, Instance>.Empty;
+            _keyedEnumerables = _keyedEnumerables.AddOrUpdate(serviceType, byKey.AddOrUpdate(serviceKey, instance));
+
+            return instance;
+        }
+    }
+
+    private int _keyedEnumerableCount;
+
+    private static bool isKeyedEnumerableType(Type serviceType, out Type elementType)
+    {
+        elementType = null;
+        if (serviceType.IsArray)
+        {
+            elementType = serviceType.GetElementType();
+            return true;
+        }
+
+        if (!serviceType.IsConstructedGenericType)
+        {
+            return false;
+        }
+
+        var definition = serviceType.GetGenericTypeDefinition();
+        if (definition == typeof(IEnumerable<>) || definition == typeof(IReadOnlyCollection<>) ||
+            definition == typeof(IReadOnlyList<>))
+        {
+            elementType = serviceType.GetGenericArguments()[0];
+            return true;
+        }
+
+        return false;
+    }
+
+    private ImHashMap<Type, ImHashMap<object, Func<Scope, object>>> _byKey =
+        ImHashMap<Type, ImHashMap<object, Func<Scope, object>>>.Empty;
+
+    /// <summary>
+    ///     The cached resolver for a keyed request, or null if nothing answers it. serviceKey must not be null
+    /// </summary>
+    public Func<Scope, object> FindKeyedResolver(Type serviceType, object serviceKey)
+    {
+        if (_byKey.TryFind(serviceType, out var byKey) && byKey.TryFind(serviceKey, out var resolver))
+        {
+            return resolver;
+        }
+
+        lock (_familyLock)
+        {
+            if (_byKey.TryFind(serviceType, out byKey) && byKey.TryFind(serviceKey, out resolver))
+            {
+                return resolver;
+            }
+
+            var instance = FindKeyedInstance(serviceType, serviceKey);
+            resolver = instance?.ToResolver(RootScope);
+
+            byKey ??= ImHashMap<object, Func<Scope, object>>.Empty;
+            _byKey = _byKey.AddOrUpdate(serviceType, byKey.AddOrUpdate(serviceKey, resolver));
+
+            return resolver;
+        }
+    }
+
+    /// <summary>
+    ///     IServiceProviderIsKeyedService semantics
+    /// </summary>
+    public bool IsKeyedService(Type serviceType, object serviceKey)
+    {
+        if (serviceKey == null)
+        {
+            return IsService(serviceType);
+        }
+
+        // Open generics are not resolvable
+        if (serviceType.IsGenericTypeDefinition)
+        {
+            return false;
+        }
+
+        var family = findFamilyByNetCoreRules(serviceType);
+        if (family != null)
+        {
+            if (family.KeyedInstanceFor(serviceKey) != null)
+            {
+                return true;
+            }
+
+            if (!ReferenceEquals(serviceKey, KeyedService.AnyKey) && family.HasAnyKeyRegistration)
+            {
+                return true;
+            }
+
+            if (serviceKey is string name && family.ExplicitlyNamedInstanceFor(name) != null)
+            {
+                return true;
+            }
+        }
+
+        // IEnumerable<T> can always be built, as MS DI does
+        return serviceType.IsConstructedGenericType && serviceType.GetGenericTypeDefinition() == typeof(IEnumerable<>);
+    }
+
+    /// <summary>
+    ///     IServiceProviderIsService semantics
+    /// </summary>
+    public bool IsService(Type serviceType)
+    {
+        // Open generics are not resolvable
+        if (serviceType.IsGenericTypeDefinition)
+        {
+            return false;
+        }
+
+        return CanBeServiceByNetCoreRules(serviceType);
+    }
+
+    private ServiceFamily findFamilyByNetCoreRules(Type serviceType)
+    {
+        if (_families.TryFind(serviceType, out var family))
+        {
+            return family;
+        }
+
+        lock (_familyLock)
+        {
+            if (_families.TryFind(serviceType, out family))
+            {
+                return family;
+            }
+
+            family = TryToCreateMissingFamilyWithNetCoreRules(serviceType);
+            _families = _families.AddOrUpdate(serviceType, family);
+
+            if (!_inPlanning)
+            {
+                buildOutMissingResolvers();
+
+                if (family != null)
+                {
+                    rebuildReferencedAssemblyArray();
+                }
+            }
+
+            return family;
+        }
     }
 
     public ServiceFamily ResolveFamily(Type serviceType)
@@ -425,13 +725,18 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     public bool CouldBuild(Type concreteType, out string message)
     {
+        return CouldBuild(concreteType, out message, out _);
+    }
+
+    internal bool CouldBuild(Type concreteType, out string message, out ConstructorInfo constructor)
+    {
         var constructorInstance = new ConstructorInstance(concreteType, concreteType, ServiceLifetime.Transient);
         foreach (var policy in InstancePolicies) policy.Apply(constructorInstance);
 
-        var ctor = constructorInstance.DetermineConstructor(this, out message);
+        constructor = constructorInstance.DetermineConstructor(this, out message);
 
 
-        return ctor != null && message.IsEmpty();
+        return constructor != null && message.IsEmpty();
     }
 
     internal void StartingToPlan(Instance instance)
@@ -570,6 +875,14 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
             }
 
 
+            // Keyed lookups are cached by key, so start them over against the new registrations
+            _byKey = ImHashMap<Type, ImHashMap<object, Func<Scope, object>>>.Empty;
+            _keyedEnumerables = ImHashMap<Type, ImHashMap<object, Instance>>.Empty;
+            foreach (var family in _families.Enumerate().Select(x => x.Value).Where(x => x != null))
+            {
+                family.ResetAnyKeyCopies();
+            }
+
             resetInstancePlanning();
 
             buildOutMissingResolvers();
@@ -580,63 +893,11 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     public bool CanBeServiceByNetCoreRules(Type serviceType)
     {
-        if (_families.TryFind(serviceType, out var family))
-        {
-            return family.Default != null;
-        }
-
-        lock (_familyLock)
-        {
-            if (_families.TryFind(serviceType, out family))
-            {
-                return family.Default != null;
-            }
-
-            family = TryToCreateMissingFamilyWithNetCoreRules(serviceType);
-            _families = _families.AddOrUpdate(serviceType, family);
-
-            if (!_inPlanning)
-            {
-                buildOutMissingResolvers();
-
-                if (family != null)
-                {
-                    rebuildReferencedAssemblyArray();
-                }
-            }
-        }
-
-        return family.Default != null;
+        return findFamilyByNetCoreRules(serviceType)?.Default != null;
     }
 
     public bool CanBeServiceByNetCoreRules(Type serviceType, string name)
-    { 
-        if (_families.TryFind(serviceType, out var family))
-        {
-            return family.InstanceFor(name) != null;
-        }
-
-        lock (_familyLock)
-        {
-            if (_families.TryFind(serviceType, out family))
-            {
-                return family.InstanceFor(name) != null;
-            }
-
-            family = TryToCreateMissingFamilyWithNetCoreRules(serviceType);
-            _families = _families.AddOrUpdate(serviceType, family);
-
-            if (!_inPlanning)
-            {
-                buildOutMissingResolvers();
-
-                if (family != null)
-                {
-                    rebuildReferencedAssemblyArray();
-                }
-            }
-        }
-
-        return  family.InstanceFor(name) != null;
+    {
+        return IsKeyedService(serviceType, name);
     }
 }

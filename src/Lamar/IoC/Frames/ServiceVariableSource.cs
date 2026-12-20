@@ -35,7 +35,7 @@ or IServiceProvider because of an opaque scoped or transient Lambda registration
     {
         variable = default;
 
-        var instance = _services.FindInstance(type, key);
+        var instance = _services.FindKeyedInstance(type, key);
 
         if (instance == null)
         {

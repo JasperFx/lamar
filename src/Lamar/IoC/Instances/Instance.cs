@@ -80,7 +80,28 @@ public abstract class Instance
         }
     }
 
-    internal bool IsKeyedService { get; set; }
+    /// <summary>
+    ///     The service key of a keyed registration (AddKeyedSingleton() and friends), compared with
+    ///     Equals(). Null for an unkeyed registration, including Lamar's own named instances.
+    ///     <see cref="KeyedService.AnyKey" /> marks a registration that answers any non-null key
+    /// </summary>
+    public object ServiceKey { get; internal set; }
+
+    /// <summary>
+    ///     Is this a keyed registration? A keyed registration is never the default of its service
+    ///     type and is not part of the unkeyed IEnumerable&lt;T&gt;
+    /// </summary>
+    public bool IsKeyedService => ServiceKey != null;
+
+    /// <summary>
+    ///     Is this a <see cref="KeyedService.AnyKey" /> registration? It is never resolved directly;
+    ///     Lamar builds a copy of it for each requested key
+    /// </summary>
+    public bool IsAnyKeyRegistration => ServiceKey != null && ReferenceEquals(ServiceKey, KeyedService.AnyKey);
+
+    // Set on a closed generic instance that came from an open generic registration. An exact
+    // closed registration wins over these as the default, as in MS DI
+    internal bool IsClosedFromOpenGeneric { get; set; }
 
     internal bool InlineIsLimitedToExactNameMatch { get; set; }
 
@@ -145,44 +166,34 @@ public abstract class Instance
 
     public static Instance For(ServiceDescriptor service)
     {
-        #if NET8_0_OR_GREATER
+        // A null key is not a keyed registration in MS DI (ServiceDescriptor.IsKeyedService is false),
+        // so AddKeyedSingleton(null, ...) lands in the unkeyed branch below
         if (service.IsKeyedService)
         {
-            var name = service.ServiceKey?.ToString();
-            Instance instance = null;
-           
+            var key = service.ServiceKey;
+            Instance instance;
+
             if (service.KeyedImplementationInstance != null)
             {
                 instance = new ObjectInstance(service.ServiceType, service.KeyedImplementationInstance);
             }
             else if (service.KeyedImplementationFactory != null)
             {
-                Func<IServiceProvider, object> factory = s =>
-                {
-                    if (service.KeyedImplementationFactory != null)
-                    {
-                        return service.KeyedImplementationFactory(s, name);
-                    }
-
-                    return null;
-                };
-                
-                instance = new LambdaInstance(service.ServiceType, factory, service.Lifetime);
+                instance = new KeyedLambdaInstance(service.ServiceType, service.KeyedImplementationFactory, key,
+                    service.Lifetime);
             }
             else
             {
-                instance = new ConstructorInstance(service.ServiceType, service.KeyedImplementationType, service.Lifetime);
+                instance = new ConstructorInstance(service.ServiceType, service.KeyedImplementationType,
+                    service.Lifetime);
             }
 
-            instance.IsKeyedService = true;
+            instance.ServiceKey = key;
+            instance.Name = NameForKey(key) ?? instance.Name;
 
-            if (name.IsNotEmpty()) instance.Name = name;
-            
             return instance;
         }
-        #endif
 
-        
         var lamarInstance = service.LamarInstance();
         if (lamarInstance != null)
         {
@@ -200,6 +211,54 @@ public abstract class Instance
         }
 
         return new ConstructorInstance(service.ServiceType, service.ImplementationType, service.Lifetime);
+    }
+
+    /// <summary>
+    ///     The instance name Lamar gives a keyed registration. The key itself is kept in <see cref="ServiceKey" />;
+    ///     the name only has to be unique within the service family
+    /// </summary>
+    internal static string NameForKey(object key)
+    {
+        var name = key as string ?? key?.ToString();
+        return name.IsEmpty() ? null : name;
+    }
+
+    /// <summary>
+    ///     Copies the keyed identity of this instance onto a copy of it, such as a closed generic
+    ///     made from an open generic registration or a decorator wrapping it
+    /// </summary>
+    internal void CopyKeyTo(Instance other)
+    {
+        if (other == null || ServiceKey == null)
+        {
+            return;
+        }
+
+        other.ServiceKey = ServiceKey;
+        other.Name = Name;
+    }
+
+    /// <summary>
+    ///     Builds a copy of this <see cref="KeyedService.AnyKey" /> registration for one requested key, or
+    ///     null if this kind of Instance cannot be copied
+    /// </summary>
+    internal Instance CloneForKey(object key, string name)
+    {
+        var clone = cloneForKey(key);
+        if (clone == null)
+        {
+            return null;
+        }
+
+        clone.ServiceKey = key;
+        clone.Name = name;
+
+        return clone;
+    }
+
+    protected virtual Instance cloneForKey(object key)
+    {
+        return null;
     }
 
     public static bool CanBeCastTo(Type implementationType, Type serviceType)

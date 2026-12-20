@@ -45,7 +45,10 @@ public class IServiceProviderIsKeyedService_implementation
         // For a true result to happen a keyed service must have been registered with an exact service key match.
         container.IsKeyedService(typeof(IEnumerable<IService>), "IEnumerable<ServiceA>").ShouldBeTrue();
         container.IsKeyedService(typeof(IEnumerable<IService>), "IEnumerable<ServiceB>").ShouldBeTrue();
-        container.IsKeyedService(typeof(IGenericService1<>), "GenericService1<>").ShouldBeTrue();
+
+        // Open generics are not resolvable, so they are never services, as in MS DI (Lamar 17)
+        container.IsKeyedService(typeof(IGenericService1<>), "GenericService1<>").ShouldBeFalse();
+        container.IsKeyedService(typeof(IGenericService1<IService>), "GenericService1<>").ShouldBeTrue();
 
         container.IsKeyedService(typeof(ConcreteClass), "ConcreteClass").ShouldBeFalse();
         container.IsKeyedService(typeof(IGenericService1<IService>), "IGenericService1<IService>").ShouldBeFalse();
@@ -63,7 +66,8 @@ public class IServiceProviderIsKeyedService_implementation
     {
         var containerWithNoRegistrations = Container.Empty();
 
-        containerWithNoRegistrations.IsKeyedService(typeof(IEnumerable<ConcreteClass>),"IEnumerable<ConcreteClass>").ShouldBeFalse();
+        // A keyed IEnumerable<T> can always be built (it may be empty), as in MS DI (Lamar 17)
+        containerWithNoRegistrations.IsKeyedService(typeof(IEnumerable<ConcreteClass>),"IEnumerable<ConcreteClass>").ShouldBeTrue();
         containerWithNoRegistrations.IsKeyedService(typeof(IReadOnlyCollection<ConcreteClass>) ,"IReadOnlyCollection<ConcreteClass>").ShouldBeFalse();
         containerWithNoRegistrations.IsKeyedService(typeof(IList<ConcreteClass>), "IList<ConcreteClass>").ShouldBeFalse();
         containerWithNoRegistrations.IsKeyedService(typeof(List<ConcreteClass>), "List<ConcreteClass>").ShouldBeFalse();
@@ -77,7 +81,7 @@ public class IServiceProviderIsKeyedService_implementation
         // For a true result to happen a keyed service must have been registered with an exact service key match.
         containerWithRegistrations.IsKeyedService(typeof(IEnumerable<IService>), "IEnumerable<ServiceA>").ShouldBeTrue();
 
-        containerWithRegistrations.IsKeyedService(typeof(IEnumerable<ConcreteClass>), "IEnumerable<ConcreteClass>").ShouldBeFalse();
+        containerWithRegistrations.IsKeyedService(typeof(IEnumerable<ConcreteClass>), "IEnumerable<ConcreteClass>").ShouldBeTrue();
         containerWithRegistrations.IsKeyedService(typeof(IReadOnlyCollection<ConcreteClass>), "IReadOnlyCollection<ConcreteClass>").ShouldBeFalse();
         containerWithRegistrations.IsKeyedService(typeof(IList<ConcreteClass>), "IList<ConcreteClass>").ShouldBeFalse();
         containerWithRegistrations.IsKeyedService(typeof(List<ConcreteClass>), "List<ConcreteClass>").ShouldBeFalse();

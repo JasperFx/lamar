@@ -195,7 +195,8 @@ public class Container : Scope, IContainer, INestedContainer, IServiceScopeFacto
         var hasErrors = false;
 
         foreach (var instance in Model.AllInstances.Where(x =>
-                     x.Lifetime == ServiceLifetime.Singleton && !x.ServiceType.IsOpenGeneric()))
+                     x.Lifetime == ServiceLifetime.Singleton && !x.ServiceType.IsOpenGeneric() &&
+                     !x.Instance.IsAnyKeyRegistration))
         {
             try
             {
@@ -236,7 +237,8 @@ public class Container : Scope, IContainer, INestedContainer, IServiceScopeFacto
         using (var scope = new Scope(ServiceGraph, this))
         {
             foreach (var instance in Model.AllInstances.Where(x =>
-                         x.Lifetime != ServiceLifetime.Singleton && !x.ServiceType.IsOpenGeneric()))
+                         x.Lifetime != ServiceLifetime.Singleton && !x.ServiceType.IsOpenGeneric() &&
+                         !x.Instance.IsAnyKeyRegistration))
             {
                 try
                 {

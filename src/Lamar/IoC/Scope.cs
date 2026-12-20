@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -61,9 +60,64 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
     internal ServiceGraph ServiceGraph { get; set; }
 
 
-    public ConcurrentBag<IDisposable> Disposables { get; } = new();
+    // Disposables in order of creation, so they can be disposed in reverse order. Allocated on
+    // first use and guarded by its own lock, which is only taken when a disposable is tracked
+    private List<IDisposable> _disposables;
+    private readonly object _disposablesLock = new();
+
+    /// <summary>
+    ///     A snapshot of the disposable objects this scope tracks, in the order they were created.
+    ///     They are disposed in reverse order of creation when the scope is disposed
+    /// </summary>
+    public IReadOnlyList<IDisposable> Disposables
+    {
+        get
+        {
+            lock (_disposablesLock)
+            {
+                return _disposables?.ToArray() ?? Array.Empty<IDisposable>();
+            }
+        }
+    }
 
     internal IEnumerable<IDisposable> AllDisposables => Disposables;
+
+    internal void AddDisposable(IDisposable disposable)
+    {
+        lock (_disposablesLock)
+        {
+            (_disposables ??= new List<IDisposable>()).Add(disposable);
+        }
+    }
+
+    // Takes the tracked disposables in reverse order of creation, without duplicates, and lets go
+    // of them so that nothing the scope tracked is kept alive after it is disposed
+    private IDisposable[] takeDisposablesForDisposal()
+    {
+        List<IDisposable> disposables;
+        lock (_disposablesLock)
+        {
+            disposables = _disposables;
+            _disposables = null;
+        }
+
+        if (disposables == null || disposables.Count == 0)
+        {
+            return Array.Empty<IDisposable>();
+        }
+
+        var seen = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        var ordered = new List<IDisposable>(disposables.Count);
+        for (var i = disposables.Count - 1; i >= 0; i--)
+        {
+            if (seen.Add(disposables[i]))
+            {
+                ordered.Add(disposables[i]);
+            }
+        }
+
+        return ordered.ToArray();
+    }
 
     public IServiceProvider ServiceProvider => this;
 
@@ -85,12 +139,7 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
         _hasDisposed = true;
 
-        var distinctDisposables = Disposables.Distinct().ToArray();
-        // clear disposables bag to prevent memory leak. current implementation of ConcurrentBag is using thread local storage and in some cases
-        // e.g. an object from Disposables collection is referencing this Scope instance the whole graph can stay in memory after it was disposed
-        while (Disposables.TryTake(out _))
-        {
-        }
+        var distinctDisposables = takeDisposablesForDisposal();
 
         if (DisposalLock == DisposalLock.Ignore)
         {
@@ -115,12 +164,7 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
         _hasDisposed = true;
 
-        var distinctDisposables = Disposables.Distinct().ToArray();
-        // clear disposables bag to prevent memory leak. current implementation of ConcurrentBag is using thread local storage and in some cases
-        // e.g. an object from Disposables collection is referencing this Scope instance the whole graph can stay in memory after it was disposed
-        while (Disposables.TryTake(out _))
-        {
-        }
+        var distinctDisposables = takeDisposablesForDisposal();
 
         if (DisposalLock == DisposalLock.Ignore)
         {
@@ -147,9 +191,28 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
         }
     }
 
+    /// <summary>
+    ///     IServiceProvider.GetService(). Returns null for a service that is not registered. A registered
+    ///     service that cannot be built throws an <see cref="InvalidOperationException" /> as MS DI does, with
+    ///     Lamar's own exception as the inner exception
+    /// </summary>
     public object GetService(Type serviceType)
     {
-        return TryGetInstance(serviceType);
+        try
+        {
+            return TryGetInstance(serviceType);
+        }
+        catch (LamarException e)
+        {
+            throw asServiceProviderException(e);
+        }
+    }
+
+    // The MS DI facing methods throw exactly InvalidOperationException, which the MS DI specification
+    // asserts. Lamar's own API keeps throwing LamarException (which derives from it)
+    private static InvalidOperationException asServiceProviderException(LamarException e)
+    {
+        return new InvalidOperationException(e.Message, e);
     }
 
     public T GetInstance<T>()
@@ -272,19 +335,22 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
     public IReadOnlyList<T> QuickBuildAll<T>()
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(typeof(T)).Select(x => x.QuickResolve(this)).OfType<T>().ToList();
+        return ServiceGraph.FindAll(typeof(T)).Where(x => !x.IsAnyKeyRegistration).Select(x => x.QuickResolve(this))
+            .OfType<T>().ToList();
     }
 
     public IReadOnlyList<T> GetAllInstances<T>()
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(typeof(T)).Select(x => x.Resolve(this)).OfType<T>().ToList();
+        return ServiceGraph.FindAll(typeof(T)).Where(x => !x.IsAnyKeyRegistration).Select(x => x.Resolve(this))
+            .OfType<T>().ToList();
     }
 
     public IEnumerable GetAllInstances(Type serviceType)
     {
         assertNotDisposed();
-        return ServiceGraph.FindAll(serviceType).Select(x => x.Resolve(this)).ToArray();
+        return ServiceGraph.FindAll(serviceType).Where(x => !x.IsAnyKeyRegistration).Select(x => x.Resolve(this))
+            .ToArray();
     }
 
 
@@ -369,18 +435,12 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
 
     public bool IsService(Type serviceType)
     {
-        return ServiceGraph.CanBeServiceByNetCoreRules(serviceType);
+        return ServiceGraph.IsService(serviceType);
     }
 
     public bool IsKeyedService(Type serviceType, object serviceKey)
     {
-        if (serviceKey is string serviceKeyString)
-        {
-            return ServiceGraph.CanBeServiceByNetCoreRules(serviceType, serviceKeyString);
-        }
-
-        throw new ArgumentException("Lamar only supports strings for service keys on typed services",
-            nameof(serviceKey));
+        return ServiceGraph.IsKeyedService(serviceType, serviceKey);
     }
 
     public static Scope Empty()
@@ -463,10 +523,10 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
         switch (@object)
         {
             case IDisposable disposable:
-                Disposables.Add(disposable);
+                AddDisposable(disposable);
                 break;
             case IAsyncDisposable a:
-                Disposables.Add(new AsyncDisposableWrapper(a));
+                AddDisposable(new AsyncDisposableWrapper(a));
                 break;
         }
     }
@@ -488,11 +548,61 @@ public class Scope : IServiceContext, IServiceProviderIsKeyedService
     
     public object GetKeyedService(Type serviceType, object serviceKey)
     {
-        return TryGetInstance(serviceType, serviceKey.ToString());
+        assertNotDisposed();
+
+        // A null key means the unkeyed service, as in MS DI
+        if (serviceKey == null)
+        {
+            return TryGetInstance(serviceType);
+        }
+
+        assertNotAnyKeyForSingleService(serviceType, serviceKey);
+
+        try
+        {
+            return ServiceGraph.FindKeyedResolver(serviceType, serviceKey)?.Invoke(this);
+        }
+        catch (LamarException e)
+        {
+            throw asServiceProviderException(e);
+        }
     }
 
     public object GetRequiredKeyedService(Type serviceType, object serviceKey)
     {
-        return GetInstance(serviceType, serviceKey.ToString());
+        assertNotDisposed();
+
+        try
+        {
+            if (serviceKey == null)
+            {
+                return GetInstance(serviceType);
+            }
+
+            assertNotAnyKeyForSingleService(serviceType, serviceKey);
+
+            var resolver = ServiceGraph.FindKeyedResolver(serviceType, serviceKey);
+            if (resolver == null)
+            {
+                throw new LamarMissingRegistrationException(serviceType, serviceKey);
+            }
+
+            return resolver(this);
+        }
+        catch (LamarException e)
+        {
+            throw asServiceProviderException(e);
+        }
+    }
+
+    // KeyedService.AnyKey can only be used to ask for IEnumerable<T>
+    private static void assertNotAnyKeyForSingleService(Type serviceType, object serviceKey)
+    {
+        if (ReferenceEquals(serviceKey, KeyedService.AnyKey) &&
+            !(serviceType.IsGenericType && serviceType.GetGenericTypeDefinition() == typeof(IEnumerable<>)))
+        {
+            throw new InvalidOperationException(
+                $"KeyedService.AnyKey cannot be used to resolve a single service of {serviceType.FullNameInCode()}. Use it with IEnumerable<T> to get every keyed service");
+        }
     }
 }

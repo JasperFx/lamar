@@ -91,7 +91,7 @@ documentation/compilation/frames/injected-fields/
                 RunTests("OpenApiKeyedServiceIntegrationTests");
 
                 // The official Microsoft.Extensions.DependencyInjection specification suites.
-                // Known gaps are reported as skipped, see https://github.com/JasperFx/lamar/issues/436
+                // Every test passes; a future known gap goes in KnownGaps.cs and is reported as skipped
                 RunTests("Lamar.SpecificationTests");
             });
             

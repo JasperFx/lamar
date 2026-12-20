@@ -26,6 +26,26 @@ public class LambdaInstance : LambdaInstance<IServiceProvider, object>
     }
 }
 
+/// <summary>
+///     A keyed factory registration (AddKeyedSingleton(key, (sp, key) => ...)). The factory receives the
+///     requested key, which for a <see cref="KeyedService.AnyKey" /> registration is the key the caller asked for
+/// </summary>
+public class KeyedLambdaInstance : LambdaInstance
+{
+    public KeyedLambdaInstance(Type serviceType, Func<IServiceProvider, object, object> keyedFactory, object serviceKey,
+        ServiceLifetime lifetime) : base(serviceType, s => keyedFactory(s, serviceKey), lifetime)
+    {
+        KeyedFactory = keyedFactory;
+    }
+
+    public Func<IServiceProvider, object, object> KeyedFactory { get; }
+
+    protected override Instance cloneForKey(object key)
+    {
+        return new KeyedLambdaInstance(ServiceType, KeyedFactory, key, Lifetime);
+    }
+}
+
 public class LambdaInstance<TContainer, TReturn> : Instance
 {
     private readonly object _locker = new();

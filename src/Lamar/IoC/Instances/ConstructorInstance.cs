@@ -236,21 +236,21 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
         switch (service)
         {
             case IDisposable disposable when Lifetime == ServiceLifetime.Singleton:
-                scope.Root.Disposables.Add(disposable);
+                scope.Root.AddDisposable(disposable);
                 break;
             case IDisposable disposable:
-                scope.Disposables.Add(disposable);
+                scope.AddDisposable(disposable);
                 break;
             case IAsyncDisposable a:
             {
                 var wrapper = new AsyncDisposableWrapper(a);
                 if (Lifetime == ServiceLifetime.Singleton)
                 {
-                    scope.Root.Disposables.Add(wrapper);
+                    scope.Root.AddDisposable(wrapper);
                 }
                 else
                 {
-                    scope.Disposables.Add(wrapper);
+                    scope.AddDisposable(wrapper);
                 }
 
                 break;
@@ -264,6 +264,18 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
 
 
         return service;
+    }
+
+    protected override Instance cloneForKey(object key)
+    {
+        var clone = new ConstructorInstance(ServiceType, ImplementationType, Lifetime)
+        {
+            Constructor = Constructor
+        };
+
+        foreach (var instance in InlineDependencies) clone.AddInline(instance);
+
+        return clone;
     }
 
     public override Instance CloseType(Type serviceType, Type[] templateTypes)
@@ -357,6 +369,12 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
 
     protected override IEnumerable<Instance> createPlan(ServiceGraph services)
     {
+        // An AnyKey registration is never built itself. Lamar plans a copy of it for each requested key
+        if (IsAnyKeyRegistration)
+        {
+            return Enumerable.Empty<Instance>();
+        }
+
         Constructor = DetermineConstructor(services, out var message);
 
         if (message.IsNotEmpty())
@@ -413,8 +431,8 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
     {
         if (IsKeyedService && parameter.IsDefined(typeof(ServiceKeyAttribute)))
         {
-            // Keyed Services may have a constructor parameter with the ServiceKey attribute that expects the name of the service.
-            return new CtorArg(parameter, new ObjectInstance(parameter.ParameterType, Name));
+            // A keyed service may take its own service key through a [ServiceKey] constructor parameter
+            return new CtorArg(parameter, new ObjectInstance(parameter.ParameterType, ServiceKey));
         }
 
         var dependencyType = parameter.ParameterType;
@@ -436,13 +454,20 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
         {
             if (parameter.DefaultValue == null)
             {
-                return services.FindInstance(parameter) ?? new NullInstance(dependencyType);
+                return services.FindInstance(parameter, ServiceKey) ?? new NullInstance(dependencyType);
+            }
+
+            // A missing keyed dependency falls back to the parameter default, as in MS DI
+            if (ServiceGraph.TryFindServiceKeyForParameter(parameter, ServiceKey, out var key))
+            {
+                return services.FindKeyedInstance(dependencyType, key) ??
+                       new ObjectInstance(parameter.ParameterType, parameter.DefaultValue);
             }
 
             return new ObjectInstance(parameter.ParameterType, parameter.DefaultValue);
         }
 
-        return services.FindInstance(parameter);
+        return services.FindInstance(parameter, ServiceKey);
     }
 
     private Instance findInlineDependency(string name, Type dependencyType)
@@ -506,11 +531,29 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
             return false;
         }
 
-        return parameters.All(p =>
-            services.FindDefault(p.ParameterType) != null ||
-            InlineDependencies.Any(x => x.ServiceType == p.ParameterType) ||
-            p.IsOptional || 
-            (IsKeyedService && p.IsDefined(typeof(ServiceKeyAttribute))));
+        return parameters.All(p => couldResolve(p, services));
+    }
+
+    private bool couldResolve(ParameterInfo parameter, ServiceGraph services)
+    {
+        if (IsKeyedService && parameter.IsDefined(typeof(ServiceKeyAttribute)))
+        {
+            // The key has to fit the parameter
+            return parameter.ParameterType.IsInstanceOfType(ServiceKey);
+        }
+
+        if (InlineDependencies.Any(x => x.ServiceType == parameter.ParameterType) || parameter.IsOptional)
+        {
+            return true;
+        }
+
+        // A keyed dependency has to be there by key. MS DI does not fall back to the unkeyed service
+        if (ServiceGraph.TryFindServiceKeyForParameter(parameter, ServiceKey, out var key))
+        {
+            return services.FindKeyedInstance(parameter.ParameterType, key) != null;
+        }
+
+        return services.FindDefault(parameter.ParameterType) != null;
     }
 
     public ConstructorInfo DetermineConstructor(ServiceGraph services,
@@ -573,11 +616,35 @@ public class ConstructorInstance : GeneratedInstance, IConfiguredInstance
 
         foreach (var parameter in parameters)
         {
+            if (IsKeyedService && parameter.IsDefined(typeof(ServiceKeyAttribute)))
+            {
+                if (!parameter.ParameterType.IsInstanceOfType(ServiceKey))
+                {
+                    declaration.Append(
+                        $"{Environment.NewLine}* the service key '{ServiceKey}' ({ServiceKey.GetType().FullNameInCode()}) cannot be assigned to the [{nameof(ServiceKeyAttribute)}] parameter {parameter.ParameterType.NameInCode()} {parameter.Name}");
+                }
+
+                continue;
+            }
+
             if (!IsKeyedService && parameter.IsDefined(typeof(ServiceKeyAttribute)))
             {
                 declaration.Append(
                     $"{Environment.NewLine}* {parameter.ParameterType.NameInCode()} {parameter.Name} has the {nameof(ServiceKeyAttribute)} which is only valid in a Keyed Service");
             }
+
+            if (!parameter.IsOptional &&
+                ServiceGraph.TryFindServiceKeyForParameter(parameter, ServiceKey, out var key))
+            {
+                if (services.FindKeyedInstance(parameter.ParameterType, key) == null)
+                {
+                    declaration.Append(
+                        $"{Environment.NewLine}* {parameter.ParameterType.NameInCode()} {parameter.Name} needs the keyed service '{key}' ({key.GetType().FullNameInCode()}), which is not registered");
+                }
+
+                continue;
+            }
+
             if (parameter.ParameterType.ShouldIgnore())
             {
                 declaration.Append(
