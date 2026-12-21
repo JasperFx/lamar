@@ -1,10 +1,5 @@
 # Migrating from Lamar 16 to Lamar 17
 
-::: warning DRAFT
-Lamar 17 is not released yet. This page grows as the Lamar 17 work lands, so expect more entries
-before 17.0.0 ships.
-:::
-
 Lamar 17 follows the Microsoft.Extensions.DependencyInjection specification wherever Lamar's old
 behaviour differed from it. Lamar passes Microsoft's official specification suites, and where the
 specification implies a rule without testing it, such as `GetAllInstances()` returning the same services as
@@ -142,6 +137,18 @@ container.GetKeyedServices<IGreeter>(KeyedService.AnyKey);     // Hola
 * `GetKeyedService<T>("name")` still finds an instance named with Lamar's `Named("name")` when no
   keyed registration has that key, as it did in Lamar 16. Named instances stay unkeyed: they are in
   `IEnumerable<T>` and can be the default.
+* `GetKeyedServices<T>("name")`, and a `[FromKeyedServices("name")] IEnumerable<T>` parameter, now
+  contain that named instance too. Lamar 16 returned nothing. In Microsoft DI, `GetKeyedService(key)`
+  is always the last element of `GetKeyedServices(key)`, and Lamar 17 keeps that rule for named
+  instances. When a keyed registration has the key, both use only the keyed registrations, and
+  `GetKeyedServices<T>(KeyedService.AnyKey)` never includes named instances.
+
+```cs
+services.For<IGreeter>().Use<Hello>().Named("english");
+
+container.GetKeyedService<IGreeter>("english");     // Hello, as in Lamar 16
+container.GetKeyedServices<IGreeter>("english");    // [Hello]. Lamar 16 gave you an empty list
+```
 * `GetInstance<T>("name")` now looks for a keyed registration with that string key first (the last
   one wins), then for an instance with that name, then for an `AnyKey` registration.
 
@@ -173,6 +180,32 @@ container.GetKeyedServices<IGreeter>(KeyedService.AnyKey);     // Hola
   service only when `T` is. Lamar 16 said every array was a service, so ASP.NET Core took an `int[]` or `Customer[]`
   parameter of a minimal API or `[ApiController]` action from the container, as an empty array, instead
   of reading it from the request body. `IEnumerable<T>` is always a service, as in Microsoft DI.
+
+### Objects you registered are yours to dispose
+
+Lamar 17 never disposes an object it did not create, as Microsoft DI documents. An object registered
+with `AddSingleton(instance)`, `AddKeyedSingleton(key, instance)`, `For<T>().Use(object)` or
+`For<T>().Add(object)` is no longer disposed when the root container is disposed. Lamar 16 disposed
+it, which broke any object shared between two containers: for example, two `WebApplicationFactory` or
+Alba hosts in one test run that share a pre-built client or cache, where the first host to shut down
+disposed it for the other.
+
+```cs
+var cache = new MemoryCache(new MemoryCacheOptions());
+services.AddSingleton<IMemoryCache>(cache);
+
+await container.DisposeAsync();   // cache is NOT disposed. Lamar 16 disposed it
+```
+
+If you relied on the container disposing such an object, either dispose it yourself when the
+application stops, or register it with a factory. The container disposes whatever a factory returns:
+
+```cs
+services.AddSingleton<IMemoryCache>(_ => cache);   // disposed with the container, in Lamar and Microsoft DI
+```
+
+Objects created by Lamar, including singletons built by type or by a factory, are disposed exactly as
+before.
 
 ### Disposal order
 
@@ -249,6 +282,18 @@ never share a cache slot.
 * Variable names in generated code that carried a hash now carry the id, for example `widget12`
   instead of `widget1748291374`. This is cosmetic.
 
+## `IEnumerable<T>` of singletons is cached
+
+When every element of an unkeyed `IEnumerable<T>` or `T[]` is a singleton, the array is now a singleton
+too, as in Microsoft DI: every request, from any scope, gets the same array. Lamar 16 built a new array
+each time. A keyed `IEnumerable<T>` of singletons was already cached. If any element is scoped or
+transient, you still get a new array each time.
+
+`List<T>`, `IList<T>` and the other list types Lamar resolves are still new lists every time, because
+whoever receives one can change it. Do not cast an injected `IEnumerable<T>` or `T[]` and change its
+contents: the array is shared. `Configure()` starts a fresh cached array that includes any new
+registrations.
+
 ## `IEnumerable<T>` is an array
 
 An `IEnumerable<T>` dependency, or `GetService(typeof(IEnumerable<T>))`, is now built as a `T[]`, as
@@ -265,6 +310,23 @@ where Lamar 16 wrote `var widgetList = new List<IWidget>{...}`.
 * A nested container (an ASP.NET Core request scope) now builds its scoped services under its own
   lock. In Lamar 16 every scope shared one lock per scoped service, so concurrent requests waited on
   each other. The root container still locks per service, as it does for singletons.
+
+## Where Lamar still differs from Microsoft DI
+
+These Lamar features go beyond what Microsoft DI does. The specification does not test them, they do
+not change what a Microsoft DI-only application sees, and Lamar 17 keeps them on purpose:
+
+* **Unregistered concrete types are built.** `GetService(typeof(SomeConcreteClass))` builds one even
+  though it was never registered, and a constructor that takes one can be used. Microsoft DI returns null.
+  `IsService()` says false for these types, as Microsoft DI does, so ASP.NET Core still binds them from
+  the request. See [auto resolving concrete types](/guide/ioc/resolving/requesting-a-concrete-type).
+* **Extra service shapes.** `Func<T>`, `Lazy<T>`, `Func<string, T>`, `T[]`, `List<T>`, `IList<T>`,
+  `ICollection<T>`, `IReadOnlyList<T>` and `IReadOnlyCollection<T>` resolve in Lamar. See
+  [lazy resolution](/guide/ioc/lazy-resolution) and
+  [working with enumerable types](/guide/ioc/working-with-enumerable-types).
+* **`IAsyncDisposable`-only services and a synchronous `Dispose()`.** Microsoft DI throws an
+  `InvalidOperationException`. Lamar calls `DisposeAsync()` and waits for it. See
+  [disposing](/guide/ioc/disposing).
 
 ## ASP.NET Core note
 

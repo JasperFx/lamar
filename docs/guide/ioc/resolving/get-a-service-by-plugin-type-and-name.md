@@ -190,7 +190,9 @@ container.GetKeyedServices<IGreeter>(KeyedService.AnyKey).ShouldBeEmpty();
 <!-- endSnippet -->
 
 A string key also finds an instance named with Lamar's own `Named()` when no keyed registration has that
-key, and `GetInstance<T>("name")` finds a keyed registration by its string key.
+key, and `GetInstance<T>("name")` finds a keyed registration by its string key. `GetKeyedServices<T>("name")`
+and a `[FromKeyedServices("name")] IEnumerable<T>` parameter contain that named instance too, so
+`GetKeyedService<T>(key)` is always the last element of `GetKeyedServices<T>(key)`, as in Microsoft DI.
 
 A named instance is still an unkeyed registration: it can be the default, and it is part of
 `IEnumerable<T>` and `GetAllInstances<T>()`. A keyed registration is in neither. See

@@ -85,9 +85,27 @@ public class ArrayInstance<T> : GeneratedInstance, IEnumerableInstance
             // mirror's Singleton via QuickResolve invokes the mirror's factory, which calls
             // sp.GetServices(T) again and recursively re-enters codegen — stack overflow.
             Elements = services.FindAllUnkeyed(typeof(T));
+
+            // As in MS DI, an IEnumerable<T> or T[] whose elements are all singletons is itself a
+            // singleton, so every request gets the same cached array. Lamar 16 built a new one each time
+            Lifetime = Elements.All(x => x.Lifetime == ServiceLifetime.Singleton)
+                ? ServiceLifetime.Singleton
+                : ServiceLifetime.Transient;
         }
 
         return Elements;
+    }
+
+    public override void Reset()
+    {
+        base.Reset();
+
+        // Configure() can add elements. A cached array from before must not be served again, so
+        // a re-planned singleton array goes into a new slot of the scope's object cache
+        if (_keyedElements == null && Lifetime == ServiceLifetime.Singleton)
+        {
+            MoveToNewCacheSlot();
+        }
     }
 
     public override object QuickResolve(Scope scope)

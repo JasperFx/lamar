@@ -67,7 +67,7 @@ public class resolving_objects_passed_to_container
     }
 
     [Fact]
-    public void registered_objects_are_disposed_when_the_container_is_disposed()
+    public void registered_objects_are_not_disposed_when_the_container_is_disposed()
     {
         var disposable = new DisposableClock();
 
@@ -75,6 +75,7 @@ public class resolving_objects_passed_to_container
 
         container.Dispose();
 
-        disposable.WasDisposed.ShouldBeTrue();
+        // Lamar 17 follows MS DI: the container does not dispose an object it did not create
+        disposable.WasDisposed.ShouldBeFalse();
     }
 }
