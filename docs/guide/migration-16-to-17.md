@@ -291,8 +291,7 @@ transient, you still get a new array each time.
 
 `List<T>`, `IList<T>` and the other list types Lamar resolves are still new lists every time, because
 whoever receives one can change it. Do not cast an injected `IEnumerable<T>` or `T[]` and change its
-contents: the array is shared. `Configure()` starts a fresh cached array that includes any new
-registrations.
+contents: the array is shared.
 
 ## `IEnumerable<T>` is an array
 

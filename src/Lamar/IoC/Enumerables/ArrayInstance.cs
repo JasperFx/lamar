@@ -100,15 +100,45 @@ public class ArrayInstance<T> : GeneratedInstance, IEnumerableInstance
     {
         base.Reset();
 
-        // Configure() can add elements. A cached array from before must not be served again, so
-        // a re-planned singleton array goes into a new slot of the scope's object cache
+        // Configure() re-plans every instance. A singleton array cached by QuickResolve() before the
+        // re-plan must not be served for the new plan, so it moves to a new slot of the object cache
         if (_keyedElements == null && Lifetime == ServiceLifetime.Singleton)
         {
             MoveToNewCacheSlot();
         }
     }
 
+    private readonly object _singletonLock = new();
+
     public override object QuickResolve(Scope scope)
+    {
+        if (Lifetime != ServiceLifetime.Singleton)
+        {
+            return buildArray(scope);
+        }
+
+        // A singleton array lives in the root scope's cache, under the same slot its compiled
+        // resolver uses, so a dependency built here gets the same array as GetService()
+        var root = scope.Root;
+        if (tryGetService(root, out var cached))
+        {
+            return cached;
+        }
+
+        lock (_singletonLock)
+        {
+            if (tryGetService(root, out cached))
+            {
+                return cached;
+            }
+
+            var array = buildArray(root);
+            store(root, array);
+            return array;
+        }
+    }
+
+    private T[] buildArray(Scope scope)
     {
         return Elements.Select(x => x.QuickResolve(scope).As<T>()).ToArray();
     }

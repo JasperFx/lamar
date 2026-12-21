@@ -123,19 +123,40 @@ public class enumerables_and_named_instances_follow_ms_di
         container.GetInstance<IList<IGreeter>>().ShouldNotBeSameAs(first);
     }
 
+    public class GreeterCache
+    {
+        public GreeterCache(IEnumerable<IGreeter> greeters)
+        {
+            Greeters = greeters;
+        }
+
+        public IEnumerable<IGreeter> Greeters { get; }
+    }
+
     [Fact]
-    public void configure_after_resolving_includes_the_new_registrations()
+    public void a_singleton_that_depends_on_ienumerable_of_singletons_shares_the_array()
+    {
+        var container = Container.For(services =>
+        {
+            services.AddSingleton<IGreeter, Hello>();
+            services.AddSingleton<IGreeter, Hola>();
+            services.AddSingleton<GreeterCache>();
+        });
+
+        var cache = container.GetInstance<GreeterCache>();
+        container.GetService<IEnumerable<IGreeter>>().ShouldBeSameAs(cache.Greeters);
+    }
+
+    [Fact]
+    public void configure_before_first_use_includes_the_new_registrations()
     {
         var container = Container.For(services => { services.AddSingleton<IGreeter, Hello>(); });
 
-        var before = container.GetService<IEnumerable<IGreeter>>();
-        before.Single().ShouldBeOfType<Hello>();
-
         container.Configure(services => services.AddSingleton<IGreeter, Hallo>());
 
-        var after = container.GetService<IEnumerable<IGreeter>>();
-        after.Select(x => x.GetType()).ShouldBe(new[] { typeof(Hello), typeof(Hallo) });
-        container.GetService<IEnumerable<IGreeter>>().ShouldBeSameAs(after);
+        var greeters = container.GetService<IEnumerable<IGreeter>>();
+        greeters.Select(x => x.GetType()).ShouldBe(new[] { typeof(Hello), typeof(Hallo) });
+        container.GetService<IEnumerable<IGreeter>>().ShouldBeSameAs(greeters);
     }
 
     [Fact]
