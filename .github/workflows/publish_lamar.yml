@@ -3,13 +3,25 @@ name: Publish Lamar IoC Nugets
 on:
   workflow_dispatch:
 
+# Trusted publishing (OIDC), rather than a long-lived NUGET_API_KEY secret, the same as Weasel,
+# Marten, JasperFx and Fisher. NuGet/login exchanges this run's GitHub OIDC token for an API key that
+# expires within the hour, so there is no durable credential to leak or rotate. `id-token: write` lets
+# the runner request that token. `contents: read` is the checkout, declared explicitly because naming
+# any permission drops the rest to none.
+#
+# The policy on nuget.org names this workflow by file name, so renaming this file means changing the
+# policy too.
+permissions:
+  id-token: write
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
     - uses: actions/checkout@v4
-      
+
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
@@ -25,5 +37,13 @@ jobs:
         dotnet pack src/Lamar/Lamar.csproj --configuration Release --no-build --output ${{ github.workspace }}/artifacts
         dotnet pack src/Lamar.Microsoft.DependencyInjection/Lamar.Microsoft.DependencyInjection.csproj --configuration Release --no-build --output ${{ github.workspace }}/artifacts
 
+    # Exchanges this run's OIDC token for a short-lived NuGet API key. `user` is the NuGet.org account
+    # that owns the trusted publishing policy. A mismatch fails here, before any package is pushed.
+    - name: Log in to NuGet with trusted publishing
+      id: nuget-login
+      uses: NuGet/login@v1
+      with:
+        user: jeremydmiller
+
     - name: Publish to NuGet
-      run: dotnet nuget push "${{ github.workspace }}/artifacts/*.nupkg" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      run: dotnet nuget push "${{ github.workspace }}/artifacts/*.nupkg" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
