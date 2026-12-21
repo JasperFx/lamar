@@ -76,25 +76,26 @@ public class disposing_container
     }
 
     [Fact]
-    public void disposing_a_main_container_will_dispose_an_object_injected_into_the_container()
+    public void disposing_a_main_container_does_not_dispose_an_object_injected_into_the_container()
     {
         var disposable = new C2Yes();
         var container = new Container(x => x.For<C2Yes>().Use(disposable));
 
         container.Dispose();
 
-        disposable.WasDisposed.ShouldBeTrue();
+        // Lamar 17 follows MS DI: the container does not dispose an object it did not create
+        disposable.WasDisposed.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task async_disposing_a_main_container_will_dispose_an_object_injected_into_the_container()
+    public async Task async_disposing_a_main_container_does_not_dispose_an_object_injected_into_the_container()
     {
         var disposable = new C2Yes();
         var container = new Container(x => x.For<C2Yes>().Use(disposable));
 
         await container.DisposeAsync();
 
-        disposable.WasDisposed.ShouldBeTrue();
+        disposable.WasDisposed.ShouldBeFalse();
     }
 
     [Fact]
@@ -418,7 +419,6 @@ public class disposing_container
 
     [Theory]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Singleton)]
-    [InlineData(RegistrationType.Object, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Scoped)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Scoped)]
@@ -456,7 +456,6 @@ public class disposing_container
 
     [Theory]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Singleton)]
-    [InlineData(RegistrationType.Object, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Scoped)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Scoped)]
@@ -496,7 +495,6 @@ public class disposing_container
 
     [Theory]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Singleton)]
-    [InlineData(RegistrationType.Object, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Scoped)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Scoped)]
@@ -535,7 +533,6 @@ public class disposing_container
 
     [Theory]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Singleton)]
-    [InlineData(RegistrationType.Object, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Singleton)]
     [InlineData(RegistrationType.Lambda, ServiceLifetime.Scoped)]
     [InlineData(RegistrationType.Type, ServiceLifetime.Scoped)]
@@ -571,6 +568,64 @@ public class disposing_container
 
         item.WasAsyncDisposed.ShouldBeTrue();
         item.WasDisposed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void pre_built_objects_are_never_disposed_by_the_container()
+    {
+        var onlyAsync = new OnlyAsyncDisposable();
+        var both = new BothDisposable();
+        var sync = new C2Yes();
+
+        var container = Container.For(services =>
+        {
+            services.For<OnlyAsyncDisposable>().Use(onlyAsync);
+            services.AddSingleton(both);
+            services.For<C2Yes>().Add(sync);
+        });
+
+        container.GetInstance<OnlyAsyncDisposable>().ShouldBeSameAs(onlyAsync);
+        container.GetInstance<BothDisposable>().ShouldBeSameAs(both);
+
+        container.Dispose();
+
+        onlyAsync.WasAsyncDisposed.ShouldBeFalse();
+        both.WasDisposed.ShouldBeFalse();
+        both.WasAsyncDisposed.ShouldBeFalse();
+        sync.WasDisposed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task pre_built_objects_are_never_async_disposed_by_the_container()
+    {
+        var onlyAsync = new OnlyAsyncDisposable();
+        var both = new BothDisposable();
+
+        var container = Container.For(services =>
+        {
+            services.For<OnlyAsyncDisposable>().Use(onlyAsync);
+            services.AddSingleton(both);
+        });
+
+        await container.DisposeAsync();
+
+        onlyAsync.WasAsyncDisposed.ShouldBeFalse();
+        both.WasDisposed.ShouldBeFalse();
+        both.WasAsyncDisposed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_singleton_factory_that_returns_an_existing_object_is_disposed()
+    {
+        // MS DI disposes what a factory returns, so this is the way to keep Lamar 16's behaviour
+        var disposable = new C2Yes();
+        var container = Container.For(services => services.AddSingleton(_ => disposable));
+
+        container.GetInstance<C2Yes>().ShouldBeSameAs(disposable);
+
+        container.Dispose();
+
+        disposable.WasDisposed.ShouldBeTrue();
     }
 
     public class ITryToDisposeContainer : IDisposable

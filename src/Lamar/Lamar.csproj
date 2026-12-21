@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <Description>Fast ASP.Net Core compatible IoC Tool, Successor to StructureMap</Description>
-        <Version>17.0.0-alpha.1</Version>
+        <Version>17.0.0</Version>
         <Authors>Jeremy D. Miller</Authors>
         <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <DebugType>portable</DebugType>

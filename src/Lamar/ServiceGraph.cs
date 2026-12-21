@@ -74,46 +74,17 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
 
     internal AssemblyScanner[] Scanners { get; private set; } = new AssemblyScanner[0];
 
-    public async ValueTask DisposeAsync()
+    // Lamar 17 follows MS DI: the container never disposes an object it did not create. Objects
+    // registered with AddSingleton(instance), For<T>().Use(object) or For<T>().Add(object) are the
+    // caller's to dispose. Lamar 16 disposed them here with the root container, which broke any object
+    // shared between two containers, such as two WebApplicationFactory hosts in one test run
+    public ValueTask DisposeAsync()
     {
-        foreach (var instance in AllInstances().OfType<ObjectInstance>())
-        {
-            if (instance.Service is IAsyncDisposable a)
-            {
-                try
-                {
-                    await a.DisposeAsync();
-                }
-                catch (Exception)
-                {
-                }
-            }
-            else if (instance.Service is IDisposable d)
-            {
-                d.SafeDispose();
-            }
-        }
+        return ValueTask.CompletedTask;
     }
 
     public void Dispose()
     {
-        foreach (var instance in AllInstances().OfType<ObjectInstance>())
-        {
-            if (instance.Service is IDisposable d)
-            {
-                d.SafeDispose();
-            }
-            else if (instance.Service is IAsyncDisposable a)
-            {
-                try
-                {
-                    a.DisposeAsync().GetAwaiter().GetResult();
-                }
-                catch (Exception)
-                {
-                }
-            }
-        }
     }
 
 
@@ -469,7 +440,17 @@ public class ServiceGraph : IDisposable, IAsyncDisposable
                 return instance;
             }
 
-            var elements = ResolveFamily(elementType)?.KeyedInstancesFor(serviceKey) ?? Array.Empty<Instance>();
+            var elementFamily = ResolveFamily(elementType);
+            var elements = elementFamily?.KeyedInstancesFor(serviceKey) ?? Array.Empty<Instance>();
+
+            // GetKeyedService<T>("name") falls back to a Lamar named instance when nothing is keyed with
+            // "name", so GetKeyedServices<T>("name") holds that instance too. That keeps the MS DI rule
+            // that GetKeyedService(key) is the last element of GetKeyedServices(key)
+            if (elements.Length == 0 && serviceKey is string name &&
+                elementFamily?.ExplicitlyNamedInstanceFor(name) is { } named)
+            {
+                elements = new[] { named };
+            }
 
             var lifetime = elements.All(x => x.Lifetime == ServiceLifetime.Singleton)
                 ? ServiceLifetime.Singleton

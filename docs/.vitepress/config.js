@@ -132,7 +132,7 @@ function getIOCSideBar() {
         },
         {
           text: 'Get a Service by Service Type and Name',
-          link: '/guide/ioc/resolving/get-a-service-by-service-type-and-name'
+          link: '/guide/ioc/resolving/get-a-service-by-plugin-type-and-name'
         },
         {
           text: 'Get all Services by Service Type',

@@ -26,6 +26,11 @@ Note, if there are not any registrations for whatever `T` is, you'll get an empt
 Only the unkeyed registrations of `T` are included, as in Microsoft DI, and `GetAllInstances<T>()` returns the
 same services. Use `GetKeyedServices<T>(key)` for keyed registrations.
 
+When every element is a singleton, `IEnumerable<T>` and `T[]` are singletons too, as in Microsoft DI: every
+request, from any container or nested container, gets the same array, so don't change its contents. If any
+element is scoped or transient, every request gets a new array. `IList<T>`, `List<T>` and `ICollection<T>`
+are always new lists, because whoever receives one can change it.
+
 `IServiceProviderIsService`, which ASP.NET Core asks about minimal API and `[ApiController]` parameters,
 answers true for `IEnumerable<T>` always, and for the other collection types above only when `T` itself is
 a service. So an `int[]` or `Customer[]` parameter is read from the request, not built by Lamar.

@@ -32,11 +32,24 @@ container is disposed:
 |-------------------------------------|------------------------------------------|------------------------|
 |`IDisposable`                        |`Dispose()`                               |`Dispose()`             |
 |`IAsyncDisposable`                   |`DisposeAsync().GetAwaiter().GetResult()` |`DisposeAsync()`        |
-|`IDisposable` and `IAsyncDisposable` |`DisposeAsync()`                          |`DisposeAsync()`        |
+|`IDisposable` and `IAsyncDisposable` |`Dispose()`                               |`DisposeAsync()`        |
 
 If any objects are being created by Lamar that only implement `IAsyncDisposable`, it is probably
 best to strictly use `Container.DisposeAsync()` to avoid any problematic mixing of sync
 and async code.
+
+::: tip
+Microsoft DI throws an `InvalidOperationException` when a synchronous `Dispose()` meets a service that only
+implements `IAsyncDisposable`. Lamar deliberately disposes it sync-over-async instead.
+:::
+
+## Objects Lamar did not create
+
+Lamar only disposes objects it created. An object you registered yourself with `AddSingleton(instance)`,
+`For<T>().Use(object)` or `For<T>().Add(object)`, or injected into a nested container with `Inject()`, is
+never disposed by the container, as in Microsoft DI. Register it with a factory, such as
+`AddSingleton<IClock>(_ => clock)`, if you want the container to dispose it. Lamar 16 and earlier disposed
+registered objects with the root container. See [registering existing objects](/guide/ioc/registration/existing-objects).
 
 ## Singletons
 
