@@ -40,13 +40,13 @@ static Task<int> Main(string[] args)
 <sup><a href='https://github.com/JasperFx/lamar/blob/master/src/LamarDiagnosticsWithNetCore3Demonstrator/Program.cs#L15-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using-lamar-diagnostics' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Once the `Lamar.Diagnostics` NuGet is installed to your application and you've opted into Oakton to handle command line options, typing this command at the root of your project will show all the installed commands:
+Once you've opted into the [JasperFx command line](https://shared-libs.jasperfx.net/cli/) to handle command line options, typing this command at the root of your project will show all the installed commands:
 
 ```bash
 dotnet run -- help
 ```
 
-If `Lamar.Diagnostics` is installed, you should see three lamar related commands as shown below:
+You should see three lamar related commands as shown below:
 
 ```bash
 ---------------------------------------------------------------------------------------------
