@@ -147,9 +147,9 @@ public static IHostBuilder CreateHostBuilder(string[] args) =>
 If you are targeting .Net Core 3.0 and/or `netstandard2.1`, use the newly consolidated [HostBuilder](https://docs.microsoft.com/en-us/aspnet/core/fundamentals/host/generic-host?view=aspnetcore-3.0) instead of the previous `IWebHostBuilder`.
 :::
 
-New with the Lamar 3.1.0 release is a separate Nuget package named *Lamar.Diagnostics* that can be used to add easy access to the [Lamar diagnostics](/guide/ioc/diagnostics/) for your ASP.Net Core application from the command line.
+Lamar includes commands that give you easy access to the [Lamar diagnostics](/guide/ioc/diagnostics/) for your ASP.Net Core application from the command line.
 
-First, you need to be using the [Oakton.AspNetCore](https://jasperfx.github.io/oakton/documentation/aspnetcore/) package to execute commands in your ASP.Net Core application like this:
+First, you need to be using the [JasperFx command line](https://shared-libs.jasperfx.net/cli/) (the successor to Oakton) to execute commands in your ASP.Net Core application like this:
 
 ```cs
 var registry = new ServiceRegistry();
@@ -173,15 +173,13 @@ return builder
             .UseStartup<Startup>();
     })
 
-    .RunOaktonCommands(args);
+    .RunJasperFxCommands(args);
 ```
 
-Including this *Lamar.Diagnostics* NuGet into your ASP.Net Core application will add some additional Lamar diagnostic commands. If you open a command line tool to the root directory of your ASP.Net Core project
-with the *Lamar.Diagnostics* and *Oakton.AspNetCore* NuGet installed and type the command for CLI usage `dotnet run -- ?` or `dotnet run -- help`, you'll get something like this:
+If you open a command line tool to the root directory of your ASP.Net Core project
+and type the command for CLI usage `dotnet run -- ?` or `dotnet run -- help`, you'll get something like this:
 
 ```bash
-Searching 'Lamar.Diagnostics, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null' for commands
-
   -----------------------------------------------------------------------------------
     Available commands:
   -----------------------------------------------------------------------------------
@@ -193,7 +191,7 @@ Searching 'Lamar.Diagnostics, Version=1.0.0.0, Culture=neutral, PublicKeyToken=n
   -----------------------------------------------------------------------------------
 ```
 
-As you can see, there are three additional commands specific for the [built in Lamar diagnostics](/guide/ioc/diagnostics/). All of these commands support the [Oakton.AspNetCore](https://jasperfx.github.io/oakton/documentation/aspnetcore/) flags for overriding the ASP.Net Core hosting environment name, configuration settings, and default log level.
+As you can see, there are three additional commands specific for the [built in Lamar diagnostics](/guide/ioc/diagnostics/). All of these commands support the [JasperFx command line](https://shared-libs.jasperfx.net/cli/arguments-flags) flags for overriding the ASP.Net Core hosting environment name, configuration settings, and default log level.
 
 ::: tip INFO
 When all of these commands execute, they *do* build the underlying `IWebHost` for your application, but they do **not** start the Kestrel server or run any of your application `IHostedService` registrations. Your application will be

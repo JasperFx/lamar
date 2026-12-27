@@ -30,3 +30,5 @@ public class Database : IDatabase
 <!-- endSnippet -->
 
 Used in conjunction with [Lamar's ability to validate a container](/guide/ioc/diagnostics/validating-container-configuration), you can use this technique to quickly support environment tests embedded into your system code.
+
+For checks that aren't tied to a container registration, see [Environment Checks](https://shared-libs.jasperfx.net/cli/environment-checks) in the shared JasperFx documentation.

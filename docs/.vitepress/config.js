@@ -16,6 +16,7 @@ module.exports = {
     nav: [
       { text: 'Guide', link: '/guide/' },
       { text: 'Release Notes', link: 'https://github.com/JasperFx/lamar/releases' },
+      { text: 'Support Plans', link: 'https://jasperfx.net/support-plans/' },
       { text: 'Discord | Join Chat', link: 'https://discord.gg/WMxrvegf8H' }
     ],
 
